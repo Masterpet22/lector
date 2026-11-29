@@ -23,7 +23,10 @@ public partial class SettingsViewModel : BaseViewModel
     public IReadOnlyList<TagLanguageOption> TagLanguageOptions => TagLanguages.Options;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedTagLanguageLabel))]
     public partial TagLanguageOption? SelectedTagLanguage { get; set; }
+
+    public string SelectedTagLanguageLabel => SelectedTagLanguage?.Name ?? "Elegir idioma";
 
     partial void OnSelectedTagLanguageChanged(TagLanguageOption? value)
     {
@@ -80,21 +83,35 @@ public partial class SettingsViewModel : BaseViewModel
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LayoutModeIcon))]
+    [NotifyPropertyChangedFor(nameof(SelectedLayoutModeLabel))]
     public partial int SelectedLayoutModeIndex { get; set; }
 
-    public string ReadingDirectionIcon => RightToLeftMangaMode ? "reading_manga.png" : "reading_comic.png";
+    public string SelectedLayoutModeLabel => LayoutModeOptions.ElementAtOrDefault(SelectedLayoutModeIndex) ?? LayoutModeOptions[0];
+
+    // MAUI rasteriza los SVG a recursos .png para cada densidad; el origen es vectorial.
+    public string ReadingDirectionIcon => RightToLeftMangaMode ? "nebula_direction_manga.png" : "nebula_direction_comic.png";
     public string LayoutModeIcon => SelectedLayoutModeIndex switch
     {
-        0 => "reading_single.png",
-        2 => "reading_continuous.png",
-        _ => "reading_spread.png"
+        0 => "nebula_layout_single.png",
+        2 => "nebula_layout_continuous.png",
+        _ => "nebula_layout_spread.png"
     };
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedPageFitModeLabel))]
     public partial int SelectedPageFitModeIndex { get; set; }
+
+    public string SelectedPageFitModeLabel => PageFitModeOptions.ElementAtOrDefault(SelectedPageFitModeIndex) ?? PageFitModeOptions[0];
 
     [ObservableProperty]
     public partial bool IsFullScreen { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(InterfaceScaleLabel))]
+    public partial double InterfaceScalePercent { get; set; } = 100;
+
+    public bool CanScaleInterface => OperatingSystem.IsAndroid();
+    public string InterfaceScaleLabel => $"{Math.Round(InterfaceScalePercent / 5) * 5:0} %";
 
     public SettingsViewModel(IReaderSettingsService settingsService, IFullScreenService fullScreenService,
         IImportedFolderStore importedFolderStore, IPageCacheService pageCacheService,
@@ -129,6 +146,9 @@ public partial class SettingsViewModel : BaseViewModel
             _ => 0
         };
         IsFullScreen = _fullScreenService.IsFullScreen;
+#if ANDROID
+        InterfaceScalePercent = InterfaceScaleSettings.Read(Android.App.Application.Context);
+#endif
         _fullScreenService.FullScreenChanged += OnFullScreenChanged;
         ReloadImportedFolders();
     }
@@ -265,6 +285,20 @@ public partial class SettingsViewModel : BaseViewModel
     partial void OnIsFullScreenChanged(bool value)
     {
         _fullScreenService.SetFullScreen(value);
+    }
+
+    public void ApplyInterfaceScale()
+    {
+        var percent = Math.Clamp((int)Math.Round(InterfaceScalePercent / 5) * 5,
+            InterfaceScaleSettings.MinimumPercent, InterfaceScaleSettings.MaximumPercent);
+        InterfaceScalePercent = percent;
+#if ANDROID
+        var activity = Platform.CurrentActivity;
+        if (activity == null || InterfaceScaleSettings.Read(activity) == percent) return;
+        InterfaceScaleSettings.Write(activity, percent);
+        MainActivity.RestoreSettingsAfterScale();
+        activity.Recreate();
+#endif
     }
 
     [RelayCommand]

@@ -79,9 +79,12 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
     public partial bool IsReadingOptionsVisible { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BookmarkButtonLabel))]
+    [NotifyPropertyChangedFor(nameof(BookmarkIcon))]
     public partial bool IsCurrentPageBookmarked { get; set; }
 
     public string BookmarkButtonLabel => IsCurrentPageBookmarked ? "Quitar marcador" : "Guardar marcador";
+    public string BookmarkIcon => IsCurrentPageBookmarked ? "nebula_bookmark_remove.png" : "nebula_bookmark_add.png";
     public bool HasBookmarks => BookmarkPages.Count > 0;
 
     [ObservableProperty]
@@ -140,6 +143,8 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FullScreenButtonLabel))]
+    [NotifyPropertyChangedFor(nameof(FullScreenIcon))]
+    [NotifyPropertyChangedFor(nameof(FullScreenActionDescription))]
     public partial bool IsFullScreen { get; set; }
 
     [ObservableProperty]
@@ -153,12 +158,12 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
     public string DirectionModeLabel => IsRightToLeftManga ? "Manga (D→I)" : "Cómic (I→D)";
     public string PreviousVisualLabel => IsRightToLeftManga && !IsContinuousVertical ? "Siguiente" : "Anterior";
     public string NextVisualLabel => IsRightToLeftManga && !IsContinuousVertical ? "Anterior" : "Siguiente";
-    public string ReadingDirectionIcon => IsRightToLeftManga ? "reading_manga.png" : "reading_comic.png";
+    public string ReadingDirectionIcon => IsRightToLeftManga ? "nebula_direction_manga.png" : "nebula_direction_comic.png";
     public string LayoutModeIcon => LayoutMode switch
     {
-        ReaderLayoutMode.SinglePage => "reading_single.png",
-        ReaderLayoutMode.ContinuousVertical => "reading_continuous.png",
-        _ => "reading_spread.png"
+        ReaderLayoutMode.SinglePage => "nebula_layout_single.png",
+        ReaderLayoutMode.ContinuousVertical => "nebula_layout_continuous.png",
+        _ => "nebula_layout_spread.png"
     };
     public string LayoutModeLabel => LayoutMode switch
     {
@@ -173,6 +178,8 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
         _ => "Ajuste: Auto"
     };
     public string FullScreenButtonLabel => IsFullScreen ? "Ventana" : "Pant. Completa";
+    public string FullScreenActionDescription => IsFullScreen ? "Salir de pantalla completa" : "Activar pantalla completa";
+    public string FullScreenIcon => IsFullScreen ? "nebula_fullscreen_exit.png" : "nebula_fullscreen_enter.png";
     public string FilterModeLabel => VisualFilter switch
     {
         ReaderVisualFilter.NightInvert => "Filtro: Nocturno",

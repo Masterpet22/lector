@@ -590,23 +590,31 @@ public partial class LibraryPage : ContentPage
     private void UpdateHeaderLayout(double contentWidth, bool isWide, bool isCompact)
     {
         var stackedToolbar = contentWidth < 560;
+        LibraryToolbarGrid.ColumnDefinitions = stackedToolbar
+            ? new ColumnDefinitionCollection
+            {
+                new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star)
+            }
+            : new ColumnDefinitionCollection
+            {
+                new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto)
+            };
         LibraryToolbarGrid.RowSpacing = stackedToolbar ? 8 : 0;
         Grid.SetColumnSpan(LibraryToolbarTitle, stackedToolbar ? 4 : 1);
         Grid.SetRow(AddHeaderButton, stackedToolbar ? 1 : 0);
         Grid.SetColumn(AddHeaderButton, stackedToolbar ? 0 : 1);
-        Grid.SetColumnSpan(AddHeaderButton, stackedToolbar ? 2 : 1);
+        Grid.SetColumnSpan(AddHeaderButton, 1);
         Grid.SetRow(RefreshLibraryButton, stackedToolbar ? 1 : 0);
-        Grid.SetColumn(RefreshLibraryButton, 2);
-        Grid.SetColumnSpan(RefreshLibraryButton, stackedToolbar ? 2 : 1);
-        Grid.SetRow(ManagementHeaderButton, stackedToolbar ? 2 : 0);
-        Grid.SetColumn(ManagementHeaderButton, stackedToolbar ? 0 : 3);
-        Grid.SetColumnSpan(ManagementHeaderButton, stackedToolbar ? 4 : 1);
+        Grid.SetColumn(RefreshLibraryButton, stackedToolbar ? 1 : 2);
+        Grid.SetColumnSpan(RefreshLibraryButton, 1);
+        Grid.SetRow(ManagementHeaderButton, stackedToolbar ? 1 : 0);
+        Grid.SetColumn(ManagementHeaderButton, stackedToolbar ? 2 : 3);
+        Grid.SetColumnSpan(ManagementHeaderButton, 1);
 
-        var stackedSearch = contentWidth < 520;
-        Grid.SetColumnSpan(LibrarySearchBar, stackedSearch ? 2 : 1);
-        Grid.SetRow(CompactFilterToggle, stackedSearch ? 1 : 0);
-        Grid.SetColumn(CompactFilterToggle, stackedSearch ? 0 : 1);
-        Grid.SetColumnSpan(CompactFilterToggle, stackedSearch ? 2 : 1);
+        Grid.SetColumnSpan(LibrarySearchBar, 1);
+        Grid.SetRow(CompactFilterToggle, 0);
+        Grid.SetColumn(CompactFilterToggle, 1);
+        Grid.SetColumnSpan(CompactFilterToggle, 1);
         if (!isWide && !isCompact)
         {
             Grid.SetRow(InlineFilters, 0);

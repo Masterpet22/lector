@@ -24,6 +24,26 @@ namespace NebulaReader;
     DataPathPatterns = [".*\\.cbz", ".*\\.CBZ", ".*\\.cbr", ".*\\.CBR", ".*\\.pdf", ".*\\.PDF"])]
 public class MainActivity : MauiAppCompatActivity
 {
+    private static int _restoreSettingsAfterScale;
+
+    public static void RestoreSettingsAfterScale() =>
+        System.Threading.Interlocked.Exchange(ref _restoreSettingsAfterScale, 1);
+
+    public static bool ConsumeSettingsRestore() =>
+        System.Threading.Interlocked.Exchange(ref _restoreSettingsAfterScale, 0) == 1;
+
+    protected override void AttachBaseContext(Context? baseContext)
+    {
+        if (baseContext == null) { base.AttachBaseContext(baseContext); return; }
+        var percent = InterfaceScaleSettings.Read(baseContext);
+        var density = baseContext.Resources?.Configuration?.DensityDpi ?? 0;
+        if (percent == 100 || density <= 0) { base.AttachBaseContext(baseContext); return; }
+
+        var configuration = new Android.Content.Res.Configuration(baseContext.Resources!.Configuration);
+        configuration.DensityDpi = (int)Math.Round(density * percent / 100.0);
+        base.AttachBaseContext(baseContext.CreateConfigurationContext(configuration));
+    }
+
     protected override void OnCreate(Android.OS.Bundle? savedInstanceState)
     {
         var background = Android.Graphics.Color.Rgb(8, 7, 14);

@@ -12,7 +12,8 @@
         <VerticalStackLayout x:Name="ManagementContainer" Padding="18,16" Spacing="16"
                              HorizontalOptions="Center">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                <Button Text="← Volver" Clicked="OnBackClicked" />
+                <Button ImageSource="nebula_back.png" Style="{StaticResource NebulaIconButton}"
+                        SemanticProperties.Description="Volver a la biblioteca" Clicked="OnBackClicked" />
                 <Label Grid.Column="1" Text="Gestión" Style="{StaticResource SectionTitleLabel}"
                        VerticalOptions="Center" />
             </Grid>
@@ -24,7 +25,9 @@
                            LineBreakMode="WordWrap" />
                     <ProgressBar Progress="{Binding ImportFraction}" IsVisible="{Binding IsImporting}" />
                     <Label Text="{Binding PendingCoverText}" TextColor="{StaticResource TextSecondary}" />
-                    <Button Text="Cancelar escaneo" IsVisible="{Binding IsImporting}"
+                    <Button ImageSource="nebula_stop.png" Style="{StaticResource NebulaIconButton}"
+                            SemanticProperties.Description="Cancelar escaneo"
+                            IsVisible="{Binding IsImporting}"
                             Command="{Binding CancelImportCommand}" HorizontalOptions="Start" />
                     <Label Text="{Binding ImportSummary}" IsVisible="{Binding HasImportReport}"
                            LineBreakMode="WordWrap" />
@@ -44,7 +47,9 @@
                             </DataTemplate>
                         </CollectionView.ItemTemplate>
                     </CollectionView>
-                    <Button Text="Reintentar fallidos" IsVisible="{Binding HasImportFailures}"
+                    <Button ImageSource="nebula_retry.png" Style="{StaticResource NebulaIconButton}"
+                            SemanticProperties.Description="Reintentar archivos fallidos"
+                            IsVisible="{Binding HasImportFailures}"
                             Command="{Binding RetryFailedImportsCommand}" HorizontalOptions="Start" />
                 </VerticalStackLayout>
             </Border>
@@ -54,16 +59,25 @@
                     <Label Text="RESPALDOS" Style="{StaticResource EyebrowLabel}" />
                     <Label Text="El respaldo guarda nombres de archivo, metadatos, progreso, marcadores y ajustes. No incluye rutas ni archivos CBZ, CBR o PDF. Al importar, los datos se asocian por nombre cuando hay una coincidencia única; los demás documentos se pueden asociar desde Acciones."
                            TextColor="{StaticResource TextSecondary}" LineBreakMode="WordWrap" />
-                    <Button Text="Exportar datos" Command="{Binding ExportBackupCommand}" />
-                    <Button Text="Importar respaldo" Command="{Binding ImportBackupCommand}" />
+                    <Button Text="Exportar datos" ImageSource="nebula_export.png" ContentLayout="Left,8"
+                            Command="{Binding ExportBackupCommand}" />
+                    <Button Text="Importar respaldo" ImageSource="nebula_import.png" ContentLayout="Left,8"
+                            Command="{Binding ImportBackupCommand}" />
                 </VerticalStackLayout>
             </Border>
 
             <Border Style="{StaticResource SectionPanel}">
                 <VerticalStackLayout Spacing="10">
                     <Label Text="APLICACIÓN" Style="{StaticResource EyebrowLabel}" />
-                    <Button Text="Configuración" Command="{Binding OpenSettingsCommand}" />
-                    <Button Text="{Binding FullScreenButtonLabel}" Command="{Binding ToggleFullScreenCommand}" />
+                    <HorizontalStackLayout Spacing="8">
+                        <Button ImageSource="nebula_settings.png" Style="{StaticResource NebulaIconButton}"
+                                WidthRequest="56" SemanticProperties.Description="Abrir Configuración"
+                                Command="{Binding OpenSettingsCommand}" />
+                        <Button ImageSource="{Binding FullScreenIcon}" Style="{StaticResource NebulaIconButton}"
+                                WidthRequest="56"
+                                SemanticProperties.Description="{Binding FullScreenButtonLabel}"
+                                Command="{Binding ToggleFullScreenCommand}" />
+                    </HorizontalStackLayout>
                 </VerticalStackLayout>
             </Border>
 

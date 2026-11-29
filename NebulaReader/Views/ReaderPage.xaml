@@ -32,11 +32,12 @@
             <Grid x:Name="TopHudGrid"
                   ColumnSpacing="8"
                   RowSpacing="6"
-                  RowDefinitions="Auto,Auto,Auto"
+                  RowDefinitions="Auto"
                   ColumnDefinitions="Auto,*,Auto,Auto">
                 <Button Grid.Column="0"
-                        Text="← Volver"
-                        Style="{StaticResource HudButton}"
+                        ImageSource="nebula_back.png"
+                        Style="{StaticResource NebulaIconButton}"
+                        SemanticProperties.Description="Volver a la biblioteca"
                         Command="{Binding CloseReaderCommand}" />
 
                 <Label x:Name="ReaderTitleLabel" Grid.Column="1"
@@ -51,14 +52,14 @@
                        HorizontalTextAlignment="Center" />
 
                 <Button x:Name="GoToPageButton" Grid.Column="2"
-                        Text="Ir a página"
+                        ImageSource="nebula_go_page.png"
                         SemanticProperties.Description="Ir a página: marcadores y miniaturas"
-                        Style="{StaticResource HudButton}"
+                        Style="{StaticResource NebulaIconButton}"
                         Command="{Binding ShowBookmarksCommand}" />
                 <Button x:Name="ReadingOptionsButton" Grid.Column="3"
-                        Text="Opciones de lectura"
+                        ImageSource="nebula_reading_options.png"
                         SemanticProperties.Description="Opciones de lectura"
-                        Style="{StaticResource HudButton}"
+                        Style="{StaticResource NebulaIconButton}"
                         Command="{Binding ShowReadingOptionsCommand}" />
             </Grid>
         </Border>
@@ -88,8 +89,9 @@
                 <Grid x:Name="BottomNavigationGrid" ColumnDefinitions="Auto,*,Auto"
                       RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="0">
                     <Button x:Name="PreviousPageButton" Grid.Column="0"
-                            Text="{Binding PreviousVisualLabel}"
-                            Style="{StaticResource HudButton}"
+                            ImageSource="nebula_previous.png"
+                            SemanticProperties.Description="{Binding PreviousVisualLabel}"
+                            Style="{StaticResource NebulaIconButton}"
                             Command="{Binding GoPreviousVisualCommand}" />
 
                     <Label x:Name="PageIndicatorLabel" Grid.Column="1"
@@ -104,14 +106,25 @@
                            VerticalTextAlignment="Center" />
 
                     <Button x:Name="NextPageButton" Grid.Column="2"
-                            Text="{Binding NextVisualLabel}"
-                            Style="{StaticResource HudButton}"
+                            ImageSource="nebula_next.png"
+                            SemanticProperties.Description="{Binding NextVisualLabel}"
+                            Style="{StaticResource NebulaIconButton}"
                             Command="{Binding GoNextVisualCommand}" />
                 </Grid>
-                <Button Text="{Binding BookmarkButtonLabel}"
-                        Style="{StaticResource HudButton}"
-                        Command="{Binding ToggleCurrentPageBookmarkCommand}"
-                        HorizontalOptions="Center" />
+                <HorizontalStackLayout HorizontalOptions="Center" Spacing="10">
+                    <Button ImageSource="{Binding FullScreenIcon}"
+                            SemanticProperties.Description="{Binding FullScreenActionDescription}"
+                            Style="{StaticResource NebulaIconButton}"
+                            Command="{Binding ToggleFullScreenCommand}" />
+                    <Button ImageSource="{Binding BookmarkIcon}"
+                            SemanticProperties.Description="{Binding BookmarkButtonLabel}"
+                            Style="{StaticResource NebulaIconButton}"
+                            Command="{Binding ToggleCurrentPageBookmarkCommand}" />
+                    <Button ImageSource="nebula_lock.png"
+                            SemanticProperties.Description="Bloquear lectura y ocultar controles"
+                            Style="{StaticResource NebulaIconButton}"
+                            Command="{Binding LockReadingCommand}" />
+                </HorizontalStackLayout>
             </VerticalStackLayout>
         </Border>
 
@@ -127,33 +140,35 @@
                     <Grid ColumnDefinitions="*,Auto">
                         <Label Text="Opciones de lectura" FontAttributes="Bold" FontSize="18"
                                TextColor="{StaticResource TextPrimary}" VerticalTextAlignment="Center" />
-                        <Button Grid.Column="1" Text="Cerrar" Style="{StaticResource HudButton}"
+                        <Button Grid.Column="1" ImageSource="nebula_close.png"
+                                Style="{StaticResource NebulaIconButton}"
+                                SemanticProperties.Description="Cerrar opciones de lectura"
                                 Command="{Binding CloseReadingOptionsCommand}" />
                     </Grid>
                     <Label Text="{Binding PreferencesScopeLabel}"
                            TextColor="{StaticResource NeonPurpleBright}" FontAttributes="Bold" />
                     <Label Text="Los cambios se guardan para este libro. Restablecer aplica los valores generales de Configuración."
                            TextColor="{StaticResource TextSecondary}" />
-                    <Button Text="{Binding LayoutModeLabel}" Style="{StaticResource HudButton}"
+                    <Button Text="{Binding LayoutModeLabel}" ImageSource="{Binding LayoutModeIcon}"
+                            ContentLayout="Left,8" Style="{StaticResource HudButton}"
                             IsEnabled="{Binding IsBookPreferencesReady}"
                             Command="{Binding CycleLayoutModeCommand}" />
-                    <Button Text="{Binding FitModeLabel}" Style="{StaticResource HudButton}"
+                    <Button Text="{Binding FitModeLabel}" ImageSource="nebula_fit.png"
+                            ContentLayout="Left,8" Style="{StaticResource HudButton}"
                             IsEnabled="{Binding IsBookPreferencesReady}"
                             Command="{Binding CyclePageFitModeCommand}" />
-                    <Button Text="{Binding DirectionModeLabel}" Style="{StaticResource HudButton}"
+                    <Button Text="{Binding DirectionModeLabel}" ImageSource="{Binding ReadingDirectionIcon}"
+                            ContentLayout="Left,8" Style="{StaticResource HudButton}"
                             IsEnabled="{Binding IsBookPreferencesReady}"
                             Command="{Binding ToggleReadingDirectionCommand}" />
-                    <Button Text="{Binding FilterModeLabel}" Style="{StaticResource HudButton}"
+                    <Button Text="{Binding FilterModeLabel}" ImageSource="nebula_filter.png"
+                            ContentLayout="Left,8" Style="{StaticResource HudButton}"
                             IsEnabled="{Binding IsBookPreferencesReady}"
                             Command="{Binding CycleVisualFilterCommand}" />
                     <Button Text="{Binding RotationLockLabel}" Style="{StaticResource HudButton}"
                             Command="{Binding ToggleRotationLockCommand}" />
-                    <Button Text="{Binding FullScreenButtonLabel}" Style="{StaticResource HudButton}"
-                            Command="{Binding ToggleFullScreenCommand}" />
-                    <Button Text="Bloquear lectura" Style="{StaticResource HudButton}"
-                            SemanticProperties.Description="Bloquear lectura y ocultar controles"
-                            Command="{Binding LockReadingCommand}" />
-                    <Button Text="Restablecer ajustes de este libro" Style="{StaticResource HudButton}"
+                    <Button Text="Restablecer ajustes de este libro" ImageSource="nebula_reset_book.png"
+                            ContentLayout="Left,8" Style="{StaticResource HudButton}"
                             IsEnabled="{Binding HasBookPreferences}"
                             Command="{Binding ResetBookPreferencesCommand}" />
                 </VerticalStackLayout>
@@ -165,16 +180,20 @@
                RowDefinitions="Auto,Auto,*"
               Padding="14,12">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" Margin="0,0,0,12">
-                <Button Text="← Volver" Style="{StaticResource HudButton}"
+                <Button ImageSource="nebula_back.png" Style="{StaticResource NebulaIconButton}"
+                        SemanticProperties.Description="Volver al lector"
                         Command="{Binding CloseNavigationOverlayCommand}" />
                 <Label Grid.Column="1" Text="Ir a página"
                        TextColor="{StaticResource TextPrimary}"
                        FontAttributes="Bold" VerticalTextAlignment="Center" />
             </Grid>
             <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,0,0,12">
-                <Button Text="Marcadores" Style="{StaticResource HudButton}"
+                <Button ImageSource="nebula_bookmark_add.png" Style="{StaticResource NebulaIconButton}"
+                        SemanticProperties.Description="Mostrar marcadores"
                         Command="{Binding ShowBookmarksCommand}" />
-                <Button Grid.Column="1" Text="Miniaturas" Style="{StaticResource HudButton}"
+                <Button Grid.Column="1" ImageSource="nebula_thumbnails.png"
+                        Style="{StaticResource NebulaIconButton}"
+                        SemanticProperties.Description="Mostrar miniaturas"
                         Clicked="OnShowThumbnailsClicked" />
             </Grid>
 

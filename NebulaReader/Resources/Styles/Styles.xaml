@@ -122,6 +122,22 @@
         </Setter>
     </Style>
 
+    <Style TargetType="Button" x:Key="NebulaIconButton">
+        <Setter Property="BackgroundColor" Value="{StaticResource Surface2}" />
+        <Setter Property="BorderColor" Value="{StaticResource SubtleBorder}" />
+        <Setter Property="BorderWidth" Value="1" />
+        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="Padding" Value="10" />
+        <Setter Property="MinimumWidthRequest" Value="48" />
+        <Setter Property="MinimumHeightRequest" Value="48" />
+    </Style>
+
+    <Style TargetType="Button" x:Key="NebulaPrimaryIconButton" BasedOn="{StaticResource PrimaryNeonButton}">
+        <Setter Property="Padding" Value="10" />
+        <Setter Property="MinimumWidthRequest" Value="48" />
+        <Setter Property="MinimumHeightRequest" Value="48" />
+    </Style>
+
     <Style TargetType="Border" x:Key="ReaderIconChip">
         <Setter Property="BackgroundColor" Value="{StaticResource Surface2}" />
         <Setter Property="Stroke" Value="{StaticResource SubtleBorder}" />

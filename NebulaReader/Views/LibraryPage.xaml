@@ -21,14 +21,16 @@
             <ScrollView>
             <VerticalStackLayout Spacing="10" Padding="0,0,12,0">
                 <Label Text="NEBULA READER" Style="{StaticResource EyebrowLabel}" Margin="4,4,0,10" />
-                <Button Text="Inicio" Command="{Binding ShowHomeCommand}">
+                <Button Text="Inicio" ImageSource="nebula_home.png" ContentLayout="Left,8"
+                        Command="{Binding ShowHomeCommand}">
                     <Button.Triggers>
                         <DataTrigger TargetType="Button" Binding="{Binding IsHomeSelected}" Value="True">
                             <Setter Property="BackgroundColor" Value="{StaticResource NeonPurpleDeep}" />
                         </DataTrigger>
                     </Button.Triggers>
                 </Button>
-                <Button Text="Biblioteca" Command="{Binding ShowLibraryCommand}">
+                <Button Text="Biblioteca" ImageSource="nebula_library.png" ContentLayout="Left,8"
+                        Command="{Binding ShowLibraryCommand}">
                     <Button.Triggers>
                         <DataTrigger TargetType="Button" Binding="{Binding IsLibrarySelected}" Value="True">
                             <Setter Property="BackgroundColor" Value="{StaticResource NeonPurpleDeep}" />
@@ -55,10 +57,12 @@
                     <Picker SemanticProperties.Description="Organizar biblioteca"
                             ItemsSource="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.GroupingOptions, x:DataType=views:LibraryPage}"
                             SelectedIndex="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedGroupingIndex, Mode=TwoWay, x:DataType=views:LibraryPage}" />
-                    <Button Text="Limpiar filtros" Command="{Binding ClearFiltersCommand}"
+                    <Button Text="Limpiar filtros" ImageSource="nebula_filter_clear.png" ContentLayout="Left,8"
+                            Command="{Binding ClearFiltersCommand}"
                             IsVisible="{Binding HasActiveFilters}" />
                 </VerticalStackLayout>
-                <Button Text="Gestión" Clicked="OnManagementClicked" />
+                <Button Text="Gestión" ImageSource="nebula_manage.png" ContentLayout="Left,8"
+                        Clicked="OnManagementClicked" />
             </VerticalStackLayout>
             </ScrollView>
         </Border>
@@ -71,7 +75,9 @@
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <Label Text="Inicio" Style="{StaticResource SectionTitleLabel}"
                                VerticalOptions="Center" />
-                        <Button Grid.Column="1" Text="Añadir" Style="{StaticResource PrimaryNeonButton}"
+                        <Button Grid.Column="1" ImageSource="nebula_add.png"
+                                SemanticProperties.Description="Añadir documentos a la biblioteca"
+                                Style="{StaticResource NebulaPrimaryIconButton}"
                                 Clicked="OnAddClicked" />
                     </Grid>
                     <VerticalStackLayout Spacing="8" IsVisible="{Binding HasContinueReading}">
@@ -103,10 +109,12 @@
                                                        TextColor="{StaticResource TextSecondary}" />
                                                 <ProgressBar Progress="{Binding Progress}" IsVisible="{Binding HasKnownPageCount}"
                                                              ProgressColor="{StaticResource NeonPurpleBright}" />
-                                                <Button Text="Continuar" Padding="8,3" MinimumHeightRequest="44"
+                                                <Button Text="Continuar" ImageSource="nebula_read.png"
+                                                        ContentLayout="Left,8" Padding="8,3" MinimumHeightRequest="48"
                                                         Command="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.OpenBookCommand, x:DataType=views:LibraryPage}"
                                                         CommandParameter="{Binding Book}" />
-                                                <Button Text="Acciones" Padding="8,3" MinimumHeightRequest="44"
+                                                <Button Text="Acciones" ImageSource="nebula_more.png"
+                                                        ContentLayout="Left,8" Padding="8,3" MinimumHeightRequest="48"
                                                         Clicked="OnBookActionsClicked" />
                                             </VerticalStackLayout>
                                         </Grid>
@@ -122,7 +130,8 @@
                     <Label Text="Aún no tienes lecturas en curso. Abre un libro desde Biblioteca."
                            IsVisible="{Binding HasNoContinueReading}"
                            TextColor="{StaticResource TextSecondary}" />
-                    <Button Text="Ver biblioteca" Command="{Binding ShowLibraryCommand}"
+                    <Button Text="Ver biblioteca" ImageSource="nebula_library_arrow.png" ContentLayout="Left,8"
+                            Command="{Binding ShowLibraryCommand}"
                             HorizontalOptions="Start" />
                 </VerticalStackLayout>
             </ScrollView>
@@ -138,7 +147,7 @@
                                PlaceholderColor="{StaticResource TextMuted}"
                                SemanticProperties.Description="Buscar en la biblioteca" />
                     <Button x:Name="CompactFilterToggle" Grid.Column="1"
-                            Text="{Binding FilterButtonLabel}"
+                            ImageSource="nebula_filter.png" Style="{StaticResource NebulaIconButton}"
                             SemanticProperties.Description="Filtrar biblioteca"
                             Command="{Binding ToggleFilterPanelCommand}" />
                 <Grid x:Name="InlineFilters" Grid.Row="1" Grid.ColumnSpan="2"
@@ -191,7 +200,9 @@
                             SelectedIndex="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedGroupingIndex, Mode=TwoWay, x:DataType=views:LibraryPage}" />
                 </VerticalStackLayout>
                 </ScrollView>
-                <Button x:Name="ClearFiltersButton" Text="Limpiar filtros"
+                <Button x:Name="ClearFiltersButton" ImageSource="nebula_filter_clear.png"
+                        Style="{StaticResource NebulaIconButton}"
+                        SemanticProperties.Description="Limpiar filtros de la biblioteca"
                         Command="{Binding ClearFiltersCommand}"
                         IsVisible="{Binding HasActiveFilters}" HorizontalOptions="Start" />
                 <Label Text="{Binding ActiveFiltersSummary}"
@@ -230,12 +241,13 @@
                                         Padding="0" CornerRadius="14" FontSize="15"
                                         BackgroundColor="{StaticResource NeonPurpleDeep}" />
                             </Grid>
-                            <Grid ColumnDefinitions="*,Auto" HeightRequest="32">
+                            <Grid ColumnDefinitions="*,Auto" HeightRequest="48">
                                 <Label Text="{Binding BadgeText}" FontSize="10" TextColor="{StaticResource TextSecondary}"
                                        VerticalOptions="Center" LineBreakMode="TailTruncation" />
-                                <Button Grid.Column="1" Text="⋯" IsVisible="{Binding IsSingleBook}" Clicked="OnBookActionsClicked"
-                                        Padding="0" FontSize="16"
-                                        WidthRequest="32" HeightRequest="32" MinimumWidthRequest="32" MinimumHeightRequest="32" />
+                                <Button Grid.Column="1" ImageSource="nebula_more.png"
+                                        SemanticProperties.Description="Acciones del documento"
+                                        IsVisible="{Binding IsSingleBook}" Clicked="OnBookActionsClicked"
+                                        Padding="8" WidthRequest="48" HeightRequest="48" />
                             </Grid>
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="3">
                                 <Label Text="{Binding DisplayTitle}" FontSize="11" MaxLines="1" LineBreakMode="TailTruncation"
@@ -275,10 +287,12 @@
                                    TextColor="{StaticResource NeonPurpleBright}" />
                             <Label Grid.Column="3" Text="{Binding BadgeText}" VerticalOptions="Center" FontSize="11"
                                    TextColor="{StaticResource TextSecondary}" />
-                            <Button Grid.Column="4" Text="⋯" IsVisible="{Binding IsSingleBook}" Clicked="OnBookActionsClicked"
-                                    Padding="0" WidthRequest="36" HeightRequest="36" />
-                            <Button Grid.Column="4" Text="⋯" IsVisible="{Binding CanEditSeriesGroup}" Clicked="OnGroupSeriesClicked"
-                                    Padding="0" WidthRequest="36" HeightRequest="36" />
+                            <Button Grid.Column="4" ImageSource="nebula_more.png" SemanticProperties.Description="Acciones del documento"
+                                    IsVisible="{Binding IsSingleBook}" Clicked="OnBookActionsClicked"
+                                    Padding="8" WidthRequest="48" HeightRequest="48" />
+                            <Button Grid.Column="4" ImageSource="nebula_more.png" SemanticProperties.Description="Acciones de la serie"
+                                    IsVisible="{Binding CanEditSeriesGroup}" Clicked="OnGroupSeriesClicked"
+                                    Padding="8" WidthRequest="48" HeightRequest="48" />
                         </Grid>
                     </Border>
                 </DataTemplate>
@@ -312,10 +326,12 @@
                                    TextColor="{StaticResource TextSecondary}" />
                             <Label Grid.Column="4" Text="{Binding SubtitleText}" VerticalOptions="Center" MaxLines="1"
                                    LineBreakMode="TailTruncation" FontSize="11" TextColor="{StaticResource TextSecondary}" />
-                            <Button Grid.Column="5" Text="⋯" IsVisible="{Binding IsSingleBook}" Clicked="OnBookActionsClicked"
-                                    Padding="0" WidthRequest="36" HeightRequest="36" />
-                            <Button Grid.Column="5" Text="⋯" IsVisible="{Binding CanEditSeriesGroup}" Clicked="OnGroupSeriesClicked"
-                                    Padding="0" WidthRequest="36" HeightRequest="36" />
+                            <Button Grid.Column="5" ImageSource="nebula_more.png" SemanticProperties.Description="Acciones del documento"
+                                    IsVisible="{Binding IsSingleBook}" Clicked="OnBookActionsClicked"
+                                    Padding="8" WidthRequest="48" HeightRequest="48" />
+                            <Button Grid.Column="5" ImageSource="nebula_more.png" SemanticProperties.Description="Acciones de la serie"
+                                    IsVisible="{Binding CanEditSeriesGroup}" Clicked="OnGroupSeriesClicked"
+                                    Padding="8" WidthRequest="48" HeightRequest="48" />
                         </Grid>
                     </Border>
                 </DataTemplate>
@@ -352,10 +368,12 @@
                                 <Label Text="{Binding TagsText}" IsVisible="{Binding HasTags}" FontSize="11"
                                        MaxLines="1" LineBreakMode="TailTruncation" TextColor="{StaticResource NeonPurpleBright}" />
                             </VerticalStackLayout>
-                            <Button Grid.Column="2" Text="Acciones" IsVisible="{Binding IsSingleBook}"
-                                    Clicked="OnBookActionsClicked" VerticalOptions="Center" />
-                            <Button Grid.Column="2" Text="Editar serie" IsVisible="{Binding CanEditSeriesGroup}"
-                                    Clicked="OnGroupSeriesClicked" VerticalOptions="Center" />
+                            <Button Grid.Column="2" ImageSource="nebula_more.png" Style="{StaticResource NebulaIconButton}"
+                                    SemanticProperties.Description="Acciones del documento"
+                                    IsVisible="{Binding IsSingleBook}" Clicked="OnBookActionsClicked" VerticalOptions="Center" />
+                            <Button Grid.Column="2" ImageSource="nebula_series_edit.png" Style="{StaticResource NebulaIconButton}"
+                                    SemanticProperties.Description="Editar serie"
+                                    IsVisible="{Binding CanEditSeriesGroup}" Clicked="OnGroupSeriesClicked" VerticalOptions="Center" />
                         </Grid>
                     </Border>
                 </DataTemplate>
@@ -481,31 +499,39 @@
                                         <Setter Property="IsVisible" Value="False" />
                                     </DataTrigger>
                                 </Grid.Triggers>
-                                <Button Text="Leer" Style="{StaticResource PrimaryNeonButton}" Padding="6,6" FontSize="12"
+                                <Button ImageSource="nebula_read.png" Style="{StaticResource NebulaPrimaryIconButton}"
+                                        SemanticProperties.Description="Leer documento"
                                         Command="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.OpenBookCommand, x:DataType=views:LibraryPage}"
                                         CommandParameter="{Binding Book}" />
-                                <Button Grid.Column="1" Text="Acciones" Padding="6,6" FontSize="12"
+                                <Button Grid.Column="1" ImageSource="nebula_more.png" Style="{StaticResource NebulaIconButton}"
+                                        SemanticProperties.Description="Acciones del documento"
                                         Clicked="OnBookActionsClicked" />
                             </Grid>
-                            <VerticalStackLayout Grid.Row="5" Spacing="6"
-                                                 IsVisible="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.UseStackedBookActions, x:DataType=views:LibraryPage}">
-                                <VerticalStackLayout.Triggers>
-                                    <DataTrigger TargetType="VerticalStackLayout" Binding="{Binding IsGroup}" Value="True">
+                            <HorizontalStackLayout Grid.Row="5" Spacing="6"
+                                                   IsVisible="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.UseStackedBookActions, x:DataType=views:LibraryPage}">
+                                <HorizontalStackLayout.Triggers>
+                                    <DataTrigger TargetType="HorizontalStackLayout" Binding="{Binding IsGroup}" Value="True">
                                         <Setter Property="IsVisible" Value="False" />
                                     </DataTrigger>
-                                </VerticalStackLayout.Triggers>
-                                <Button Text="Leer" Style="{StaticResource PrimaryNeonButton}"
+                                </HorizontalStackLayout.Triggers>
+                                <Button ImageSource="nebula_read.png" Style="{StaticResource NebulaPrimaryIconButton}"
+                                        SemanticProperties.Description="Leer documento" WidthRequest="56"
                                         Command="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.OpenBookCommand, x:DataType=views:LibraryPage}"
                                         CommandParameter="{Binding Book}" />
-                                <Button Text="Acciones" Clicked="OnBookActionsClicked" />
-                            </VerticalStackLayout>
-                            <VerticalStackLayout Grid.Row="5" Spacing="6" IsVisible="{Binding IsGroup}">
-                                <Button Text="Abrir grupo"
+                                <Button ImageSource="nebula_more.png" Style="{StaticResource NebulaIconButton}"
+                                        SemanticProperties.Description="Acciones del documento" WidthRequest="56"
+                                        Clicked="OnBookActionsClicked" />
+                            </HorizontalStackLayout>
+                            <HorizontalStackLayout Grid.Row="5" Spacing="6" IsVisible="{Binding IsGroup}">
+                                <Button ImageSource="nebula_group_open.png" Style="{StaticResource NebulaIconButton}"
+                                        SemanticProperties.Description="Abrir grupo" WidthRequest="56"
                                         Command="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.OpenItemCommand, x:DataType=views:LibraryPage}"
                                         CommandParameter="{Binding .}" />
-                                <Button Text="Editar serie" IsVisible="{Binding CanEditSeriesGroup}"
+                                <Button ImageSource="nebula_series_edit.png" Style="{StaticResource NebulaIconButton}"
+                                        SemanticProperties.Description="Editar serie" WidthRequest="56"
+                                        IsVisible="{Binding CanEditSeriesGroup}"
                                         Clicked="OnGroupSeriesClicked" />
-                            </VerticalStackLayout>
+                            </HorizontalStackLayout>
                         </Grid>
                     </Border>
                 </DataTemplate>
@@ -559,11 +585,17 @@
                               RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="0">
                             <Label x:Name="LibraryToolbarTitle" Text="Tu biblioteca" Style="{StaticResource SectionTitleLabel}"
                                    VerticalOptions="Center" LineBreakMode="TailTruncation" />
-                            <Button x:Name="AddHeaderButton" Grid.Column="1" Text="Añadir" Style="{StaticResource PrimaryNeonButton}"
+                            <Button x:Name="AddHeaderButton" Grid.Column="1" ImageSource="nebula_add.png"
+                                    Style="{StaticResource NebulaPrimaryIconButton}"
+                                    SemanticProperties.Description="Añadir documentos a la biblioteca"
                                     Clicked="OnAddClicked" />
-                            <Button x:Name="RefreshLibraryButton" Grid.Column="2" Text="Actualizar"
+                            <Button x:Name="RefreshLibraryButton" Grid.Column="2" ImageSource="nebula_refresh.png"
+                                    Style="{StaticResource NebulaIconButton}"
+                                    SemanticProperties.Description="Actualizar biblioteca"
                                     IsEnabled="{Binding IsNotBusy}" Clicked="OnRefreshLibraryClicked" />
-                            <Button x:Name="ManagementHeaderButton" Grid.Column="3" Text="Gestión"
+                            <Button x:Name="ManagementHeaderButton" Grid.Column="3" ImageSource="nebula_manage.png"
+                                    Style="{StaticResource NebulaIconButton}"
+                                    SemanticProperties.Description="Abrir Gestión"
                                     Clicked="OnManagementClicked" />
                         </Grid>
                     </Border>
@@ -578,7 +610,10 @@
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                 <Label Text="{Binding ImportProgressText}" MaxLines="1"
                                        LineBreakMode="TailTruncation" VerticalOptions="Center" />
-                                <Button Grid.Column="1" Text="Detalles" Clicked="OnManagementClicked" />
+                                <Button Grid.Column="1" ImageSource="nebula_details.png"
+                                        Style="{StaticResource NebulaIconButton}"
+                                        SemanticProperties.Description="Ver detalles de la importación"
+                                        Clicked="OnManagementClicked" />
                             </Grid>
                             <ProgressBar Progress="{Binding ImportFraction}"
                                          ProgressColor="{StaticResource NeonPurpleBright}" />
@@ -599,8 +634,8 @@
                             Padding="12,9">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                             <Button Grid.Column="0"
-                                    Text="← Volver"
-                                    Style="{StaticResource HudButton}"
+                                    ImageSource="nebula_back.png"
+                                    Style="{StaticResource NebulaIconButton}"
                                     SemanticProperties.Description="Volver a la biblioteca"
                                     Command="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.ExitGroupCommand, x:DataType=views:LibraryPage}" />
                             <Label Grid.Column="1"
@@ -702,14 +737,16 @@
 
         <Grid x:Name="BottomNavigation" Grid.Row="1" Grid.ColumnSpan="2"
               ColumnDefinitions="*,*" ColumnSpacing="8">
-            <Button Text="Inicio" Command="{Binding ShowHomeCommand}">
+            <Button Text="Inicio" ImageSource="nebula_home.png" ContentLayout="Top,4"
+                    Command="{Binding ShowHomeCommand}">
                 <Button.Triggers>
                     <DataTrigger TargetType="Button" Binding="{Binding IsHomeSelected}" Value="True">
                         <Setter Property="BackgroundColor" Value="{StaticResource NeonPurpleDeep}" />
                     </DataTrigger>
                 </Button.Triggers>
             </Button>
-            <Button Grid.Column="1" Text="Biblioteca" Command="{Binding ShowLibraryCommand}">
+            <Button Grid.Column="1" Text="Biblioteca" ImageSource="nebula_library.png" ContentLayout="Top,4"
+                    Command="{Binding ShowLibraryCommand}">
                 <Button.Triggers>
                     <DataTrigger TargetType="Button" Binding="{Binding IsLibrarySelected}" Value="True">
                         <Setter Property="BackgroundColor" Value="{StaticResource NeonPurpleDeep}" />

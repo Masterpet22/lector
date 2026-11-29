@@ -317,18 +317,7 @@ public partial class ReaderPage : ContentPage
             ? new Thickness(8 + safe.Left, 6 + safe.Top, 8 + safe.Right, 0)
             : new Thickness(14 + safe.Left, 14 + safe.Top, 14 + safe.Right, 0);
         TopHudBar.Padding = isCompactHeight ? new Thickness(10, 8) : new Thickness(14, 12);
-        var compactWidth = width < 900;
-        var veryNarrow = width < 340;
-        TopHudGrid.RowSpacing = compactWidth ? 6 : 0;
-        Grid.SetColumnSpan(ReaderTitleLabel, compactWidth ? 3 : 1);
-        Grid.SetRow(GoToPageButton, compactWidth ? 1 : 0);
-        Grid.SetColumn(GoToPageButton, compactWidth ? 0 : 2);
-        Grid.SetColumnSpan(GoToPageButton, veryNarrow ? 4 : compactWidth ? 2 : 1);
-        Grid.SetRow(ReadingOptionsButton, veryNarrow ? 2 : compactWidth ? 1 : 0);
-        Grid.SetColumn(ReadingOptionsButton, compactWidth && !veryNarrow ? 2 : veryNarrow ? 0 : 3);
-        Grid.SetColumnSpan(ReadingOptionsButton, veryNarrow ? 4 : compactWidth ? 2 : 1);
-        GoToPageButton.Text = "Ir a página";
-        ReadingOptionsButton.Text = "Opciones de lectura";
+        // Icon buttons leave room for the title on the same row at phone widths.
         ReadingOptionsPanel.Margin = new Thickness(safe.Left, 8 + safe.Top, 8 + safe.Right, 8 + safe.Bottom);
         ReadingOptionsPanel.WidthRequest = Math.Min(340, Math.Max(0, width - safe.Left - safe.Right - 16));
         BookmarksPanel.Margin = new Thickness(safe.Left, safe.Top, safe.Right, safe.Bottom);

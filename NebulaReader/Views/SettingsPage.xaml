@@ -12,6 +12,7 @@
              BackgroundColor="{StaticResource BgCanvas}"
              Title="{Binding Title}">
 
+    <Grid>
     <ScrollView>
         <VerticalStackLayout x:Name="SettingsContainer"
                              Padding="20"
@@ -105,15 +106,21 @@
                                 Stroke="{StaticResource SubtleBorder}"
                                 StrokeThickness="1"
                                 StrokeShape="RoundRectangle 14"
-                                Padding="12,3">
-                            <Grid ColumnDefinitions="28,*" ColumnSpacing="10">
+                                Padding="12,3" MinimumHeightRequest="48">
+                            <Grid ColumnDefinitions="28,*,24" ColumnSpacing="10">
                                 <Image Source="{Binding LayoutModeIcon}"
                                        WidthRequest="24" HeightRequest="24"
                                        Aspect="AspectFit" VerticalOptions="Center" />
-                                <Picker Grid.Column="1"
-                                        ItemsSource="{Binding LayoutModeOptions}"
-                                        SemanticProperties.Description="Modo de vista general"
-                                        SelectedIndex="{Binding SelectedLayoutModeIndex}" />
+                                <Label Grid.Column="1" Text="{Binding SelectedLayoutModeLabel}"
+                                       TextColor="{StaticResource TextPrimary}"
+                                       LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                <Image x:Name="ViewModeChevron" Grid.Column="2" Source="nebula_chevron_down.png"
+                                       WidthRequest="18" HeightRequest="18" Aspect="AspectFit"
+                                       VerticalOptions="Center" InputTransparent="True" />
+                                <Button Grid.ColumnSpan="3" BackgroundColor="Transparent" BorderWidth="0"
+                                        Padding="0" MinimumHeightRequest="48"
+                                        SemanticProperties.Description="Elegir modo de vista"
+                                        Clicked="OnLayoutModeClicked" />
                             </Grid>
                         </Border>
                     </VerticalStackLayout>
@@ -126,11 +133,42 @@
                                 Stroke="{StaticResource SubtleBorder}"
                                 StrokeThickness="1"
                                 StrokeShape="RoundRectangle 14"
-                                Padding="12,3">
-                            <Picker ItemsSource="{Binding PageFitModeOptions}"
-                                    SemanticProperties.Description="Ajuste de página general"
-                                    SelectedIndex="{Binding SelectedPageFitModeIndex}" />
+                                Padding="12,3" MinimumHeightRequest="48">
+                            <Grid ColumnDefinitions="*,24">
+                                <Label Text="{Binding SelectedPageFitModeLabel}"
+                                       TextColor="{StaticResource TextPrimary}"
+                                       LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                <Image x:Name="PageFitChevron" Grid.Column="1" Source="nebula_chevron_down.png"
+                                       WidthRequest="18" HeightRequest="18" Aspect="AspectFit"
+                                       VerticalOptions="Center" InputTransparent="True" />
+                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0"
+                                        Padding="0" MinimumHeightRequest="48"
+                                        SemanticProperties.Description="Elegir ajuste de página"
+                                        Clicked="OnPageFitModeClicked" />
+                            </Grid>
                         </Border>
+                    </VerticalStackLayout>
+
+                    <VerticalStackLayout Spacing="6" IsVisible="{Binding CanScaleInterface}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <Label Text="Tamaño de la interfaz" TextColor="{StaticResource TextSecondary}"
+                                   FontSize="13" VerticalOptions="Center" />
+                            <Label Grid.Column="1" Text="{Binding InterfaceScaleLabel}"
+                                   TextColor="{StaticResource NeonPurpleBright}" VerticalOptions="Center" />
+                        </Grid>
+                        <Slider Minimum="85" Maximum="115" Value="{Binding InterfaceScalePercent, Mode=TwoWay}"
+                                MinimumTrackColor="{StaticResource NeonPurpleBright}"
+                                ThumbColor="{StaticResource NeonPurpleBright}"
+                                DragCompleted="OnInterfaceScaleDragCompleted"
+                                SemanticProperties.Description="Tamaño de la interfaz" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <Label Text="Se aplica al soltar la barra. El zoom de lectura es independiente."
+                                   TextColor="{StaticResource TextMuted}" FontSize="11" LineBreakMode="WordWrap" />
+                            <Button Grid.Column="1" ImageSource="nebula_scale_reset.png"
+                                    Style="{StaticResource NebulaIconButton}"
+                                    SemanticProperties.Description="Restablecer escala de la interfaz al 100 por ciento"
+                                    Clicked="OnResetInterfaceScaleClicked" />
+                        </Grid>
                     </VerticalStackLayout>
                 </VerticalStackLayout>
             </Border>
@@ -163,9 +201,22 @@
                     <Label Text="FUENTES DE ETIQUETAS" TextColor="{StaticResource NeonPurpleBright}"
                            FontFamily="OpenSansSemibold" FontSize="12" CharacterSpacing="1.4" />
                     <Label Text="Idioma de las etiquetas" TextColor="{StaticResource TextSecondary}" FontSize="13" />
-                    <Picker ItemsSource="{Binding TagLanguageOptions}" ItemDisplayBinding="{Binding Name, x:DataType=services:TagLanguageOption}"
-                            SelectedItem="{Binding SelectedTagLanguage, Mode=TwoWay}"
-                            SemanticProperties.Description="Idioma de las etiquetas" />
+                    <Border BackgroundColor="{StaticResource Surface2}"
+                            Stroke="{StaticResource SubtleBorder}" StrokeThickness="1"
+                            StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="48">
+                        <Grid ColumnDefinitions="*,24">
+                            <Label Text="{Binding SelectedTagLanguageLabel}"
+                                   TextColor="{StaticResource TextPrimary}"
+                                   LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                            <Image x:Name="LanguageChevron" Grid.Column="1" Source="nebula_chevron_down.png"
+                                   WidthRequest="18" HeightRequest="18" Aspect="AspectFit"
+                                   VerticalOptions="Center" InputTransparent="True" />
+                            <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0"
+                                    Padding="0" MinimumHeightRequest="48"
+                                    SemanticProperties.Description="Elegir idioma de las etiquetas"
+                                    Clicked="OnTagLanguageClicked" />
+                        </Grid>
+                    </Border>
                     <Label Text="Se priorizan las etiquetas originales del idioma elegido y se traducen las restantes con MyMemory. Se revisan antes de guardar. La traducción necesita conexión y está sujeta al límite de uso del servicio. Cambiar el idioma no modifica automáticamente los documentos guardados."
                            TextColor="{StaticResource TextSecondary}" FontSize="13" LineBreakMode="WordWrap" />
                     <Label Text="Al descargar etiquetas, podrás revisar el resultado antes de guardarlo. Metron, Comic Vine y Google Books requieren una clave propia. Deja un campo vacío para quitar su clave."
@@ -179,7 +230,8 @@
                     <Label Text="Clave de Google Books" TextColor="{StaticResource TextSecondary}" FontSize="13" />
                     <Entry Text="{Binding GoogleBooksApiKey}" IsPassword="True" Placeholder="Clave de Google Books"
                            SemanticProperties.Description="Clave de Google Books" />
-                    <Button Text="Guardar claves" Command="{Binding SaveOnlineKeysCommand}" HorizontalOptions="Start" />
+                    <Button Text="Guardar claves" ImageSource="nebula_save_keys.png" ContentLayout="Left,8"
+                            Command="{Binding SaveOnlineKeysCommand}" HorizontalOptions="Start" />
                     <Label Text="Todas las fuentes sirven para cualquier formato. Open Library, AniList y Crossref no necesitan clave. Las fuentes con claves pendientes de configurar no aparecen al descargar etiquetas."
                            TextColor="{StaticResource TextMuted}" FontSize="12" LineBreakMode="WordWrap" />
                     <Label Text="{Binding OnlineKeysStatus}" TextColor="{StaticResource TextSecondary}"
@@ -195,7 +247,8 @@
                            FontFamily="OpenSansSemibold" FontSize="12" CharacterSpacing="1.4" />
                     <Label Text="Libera las páginas en memoria y borra las miniaturas guardadas."
                            TextColor="{StaticResource TextSecondary}" FontSize="13" LineBreakMode="WordWrap" />
-                    <Button Text="Borrar caché" Command="{Binding ClearCacheCommand}"
+                    <Button Text="Borrar caché" ImageSource="nebula_clear_cache.png" ContentLayout="Left,8"
+                            Command="{Binding ClearCacheCommand}"
                             HorizontalOptions="Start"
                             SemanticProperties.Description="Borrar caché de páginas y portadas" />
                     <Label Text="{Binding CacheStatusMessage}"
@@ -227,7 +280,8 @@
                                             <Label Text="{Binding PathOrUri}" FontSize="11"
                                                    TextColor="{StaticResource TextSecondary}" LineBreakMode="MiddleTruncation" />
                                         </VerticalStackLayout>
-                                        <Button Grid.Column="1" Text="Quitar"
+                                        <Button Grid.Column="1" Text="Quitar" ImageSource="nebula_folder_remove.png"
+                                                ContentLayout="Left,8"
                                                 SemanticProperties.Description="Quitar carpeta y sus documentos de la biblioteca"
                                                 Command="{Binding Source={x:Reference SettingsRootPage}, Path=ViewModel.RemoveImportedFolderCommand, x:DataType=views:SettingsPage}"
                                                 CommandParameter="{Binding PathOrUri}" />
@@ -243,9 +297,39 @@
                 </VerticalStackLayout>
             </Border>
 
-            <Button Text="Volver"
+            <Button Text="Volver" ImageSource="nebula_back.png" ContentLayout="Left,8"
                     Style="{StaticResource PrimaryNeonButton}"
                     Command="{Binding GoBackCommand}" />
         </VerticalStackLayout>
     </ScrollView>
+
+    <Grid x:Name="SettingsChoiceOverlay" IsVisible="False" BackgroundColor="#D908070E" Padding="20">
+        <Grid.GestureRecognizers>
+            <TapGestureRecognizer Tapped="OnChoiceBackdropTapped" />
+        </Grid.GestureRecognizers>
+        <Border x:Name="SettingsChoiceCard" HorizontalOptions="Center" VerticalOptions="Center"
+                MaximumWidthRequest="540" BackgroundColor="{StaticResource Surface1}"
+                Stroke="{StaticResource NeonBorder}" StrokeThickness="1.5"
+                StrokeShape="RoundRectangle 22" Padding="22,20">
+            <Border.Shadow>
+                <Shadow Brush="{StaticResource NeonPurple}" Offset="0,8" Radius="28" Opacity="0.35" />
+            </Border.Shadow>
+            <Border.GestureRecognizers>
+                <TapGestureRecognizer />
+            </Border.GestureRecognizers>
+            <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="14">
+                <VerticalStackLayout Spacing="4">
+                    <Label Text="PREFERENCIAS" Style="{StaticResource EyebrowLabel}" />
+                    <Label x:Name="SettingsChoiceTitle" TextColor="{StaticResource TextPrimary}"
+                           FontFamily="OpenSansSemibold" FontSize="18" FontAttributes="Bold" />
+                </VerticalStackLayout>
+                <ScrollView x:Name="SettingsChoiceScroll" Grid.Row="1" MaximumHeightRequest="360">
+                    <VerticalStackLayout x:Name="SettingsChoiceItems" Spacing="8" Padding="0,2" />
+                </ScrollView>
+                <Button Grid.Row="2" Text="Cancelar" HorizontalOptions="End"
+                        Clicked="OnChoiceCancelClicked" />
+            </Grid>
+        </Border>
+    </Grid>
+    </Grid>
 </ContentPage>

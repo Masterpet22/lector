@@ -343,12 +343,14 @@ public partial class LibraryViewModel : BaseViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNotFullScreen))]
     [NotifyPropertyChangedFor(nameof(FullScreenButtonLabel))]
+    [NotifyPropertyChangedFor(nameof(FullScreenIcon))]
     public partial bool IsFullScreen { get; set; }
 
     private double _cardCoverHeight = 200;
 
     public bool IsNotFullScreen => !IsFullScreen;
     public string FullScreenButtonLabel => IsFullScreen ? "Modo ventana" : "Pantalla completa";
+    public string FullScreenIcon => IsFullScreen ? "nebula_fullscreen_exit.png" : "nebula_fullscreen_enter.png";
 
     public void UpdateCardCoverHeight(double height)
     {
