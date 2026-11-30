@@ -39,6 +39,7 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 PageFitMode = _settings?.PageFitMode ?? PageFitMode.FitPage,
                 RightToLeftManga = _settings?.RightToLeftMangaMode ?? false,
                 VisualFilter = _settings?.VisualFilter ?? ReaderVisualFilter.None,
+                VolumeButtonNavigationEnabled = _settings?.VolumeButtonNavigationEnabled,
                 OnlineTagLanguage = _onlineTagSettings?.Language
             }
         };
@@ -99,6 +100,10 @@ public sealed class LibraryBackupService : ILibraryBackupService
             _settings.PageFitMode = preferences.PageFitMode;
             _settings.RightToLeftMangaMode = preferences.RightToLeftManga;
             _settings.VisualFilter = preferences.VisualFilter;
+            if (preferences.VolumeButtonNavigationEnabled is { } volumeNavigation)
+            {
+                _settings.VolumeButtonNavigationEnabled = volumeNavigation;
+            }
         }
         if (backup.GlobalPreferences?.OnlineTagLanguage is { } language && _onlineTagSettings != null)
             _onlineTagSettings.Language = language;

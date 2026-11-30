@@ -1,18 +1,42 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
 using Windows.UI.Core;
+using WinRT.Interop;
 using CompositionTarget = Microsoft.UI.Xaml.Media.CompositionTarget;
 
 namespace NebulaReader.Views;
 
 public partial class ReaderPage
 {
+    private const VirtualKey VolumeDownVirtualKey = (VirtualKey)0xAE;
+    private const VirtualKey VolumeUpVirtualKey = (VirtualKey)0xAF;
+    private const uint WmAppCommand = 0x0319;
+    private const int AppCommandVolumeDown = 9;
+    private const int AppCommandVolumeUp = 10;
+    private const nuint VolumeSubclassId = 0x4E52564F;
+
+    private delegate IntPtr SubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, nuint uIdSubclass, nuint dwRefData);
+
+    [DllImport("comctl32.dll")]
+    private static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, nuint uIdSubclass, nuint dwRefData);
+
+    [DllImport("comctl32.dll")]
+    private static extern bool RemoveWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, nuint uIdSubclass);
+
+    [DllImport("comctl32.dll")]
+    private static extern IntPtr DefSubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam);
+
     private bool _isPointerDragging;
     private Windows.Foundation.Point _lastDragDip;
     private UIElement? _attachedNativeElement;
     private UIElement? _attachedWindowRoot;
+    private IntPtr _subclassedHwnd;
+    private SubclassProc? _windowSubclassProc;
+    private long _lastVolumePreviewKeyTimestamp;
     private bool _vsyncRunning;
     private DateTime _lastHudRevealUtc;
 
@@ -28,17 +52,33 @@ public partial class ReaderPage
             nativeElement.PointerCanceled += OnNativePointerReleased;
         }
 
-        if (GetNativeWindow()?.Content is UIElement rootElement && !ReferenceEquals(_attachedWindowRoot, rootElement))
+        var nativeWindow = GetNativeWindow();
+        if (nativeWindow?.Content is UIElement rootElement && !ReferenceEquals(_attachedWindowRoot, rootElement))
         {
             _attachedWindowRoot = rootElement;
             rootElement.PreviewKeyDown += OnWindowPreviewKeyDown;
             rootElement.PointerMoved += OnWindowPointerMoved;
+        }
+
+        if (nativeWindow != null)
+        {
+            var hwnd = WindowNative.GetWindowHandle(nativeWindow);
+            if (hwnd != IntPtr.Zero && _subclassedHwnd != hwnd)
+            {
+                DetachWindowSubclass();
+                _windowSubclassProc ??= OnWindowSubclassProc;
+                if (SetWindowSubclass(hwnd, _windowSubclassProc, VolumeSubclassId, 0))
+                {
+                    _subclassedHwnd = hwnd;
+                }
+            }
         }
     }
 
     private partial void DetachPlatformInput()
     {
         StopVSyncLoop();
+        DetachWindowSubclass();
 
         if (_attachedNativeElement != null)
         {
@@ -56,6 +96,55 @@ public partial class ReaderPage
             _attachedWindowRoot.PointerMoved -= OnWindowPointerMoved;
             _attachedWindowRoot = null;
         }
+    }
+
+    private void DetachWindowSubclass()
+    {
+        if (_subclassedHwnd != IntPtr.Zero && _windowSubclassProc != null)
+        {
+            RemoveWindowSubclass(_subclassedHwnd, _windowSubclassProc, VolumeSubclassId);
+            _subclassedHwnd = IntPtr.Zero;
+        }
+    }
+
+    private IntPtr OnWindowSubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, nuint uIdSubclass, nuint dwRefData)
+    {
+        if (uMsg == WmAppCommand && ReferenceEquals(ActiveInstance, this))
+        {
+            var command = (int)(((long)lParam >> 16) & 0x0FFF);
+            if (command is AppCommandVolumeUp or AppCommandVolumeDown && CanHandleVolumePageNavigation)
+            {
+                TryHandleVolumeKeyFromWindows(command == AppCommandVolumeUp, fromAppCommand: true);
+                return (IntPtr)1;
+            }
+        }
+
+        return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+    }
+
+    private bool TryHandleVolumeKeyFromWindows(bool isVolumeUp, bool fromAppCommand = false)
+    {
+        var now = Stopwatch.GetTimestamp();
+        if (fromAppCommand)
+        {
+            var elapsedMs = (now - _lastVolumePreviewKeyTimestamp) * 1000.0 / Stopwatch.Frequency;
+            if (elapsedMs >= 0 && elapsedMs < 65.0)
+            {
+                return true;
+            }
+        }
+
+        if (!TryHandleVolumePageNavigation(isVolumeUp))
+        {
+            return false;
+        }
+
+        if (!fromAppCommand)
+        {
+            _lastVolumePreviewKeyTimestamp = now;
+        }
+
+        return true;
     }
 
     private partial void StartVSyncLoop()
@@ -82,6 +171,16 @@ public partial class ReaderPage
     {
         var vm = ViewModel;
         if (vm == null) return;
+        if (e.Key is VolumeUpVirtualKey or VolumeDownVirtualKey
+            || e.OriginalKey is VolumeUpVirtualKey or VolumeDownVirtualKey)
+        {
+            var isVolumeUp = e.Key == VolumeUpVirtualKey || e.OriginalKey == VolumeUpVirtualKey;
+            if (TryHandleVolumeKeyFromWindows(isVolumeUp))
+            {
+                e.Handled = true;
+                return;
+            }
+        }
         if (vm.IsReadingLocked)
         {
             e.Handled = true;

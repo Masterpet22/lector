@@ -82,6 +82,9 @@ public partial class SettingsViewModel : BaseViewModel
     public partial bool RightToLeftMangaMode { get; set; }
 
     [ObservableProperty]
+    public partial bool VolumeButtonNavigationEnabled { get; set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LayoutModeIcon))]
     [NotifyPropertyChangedFor(nameof(SelectedLayoutModeLabel))]
     public partial int SelectedLayoutModeIndex { get; set; }
@@ -131,6 +134,7 @@ public partial class SettingsViewModel : BaseViewModel
         NightReadingModeEnabled = _settingsService.VisualFilter == ReaderVisualFilter.NightInvert;
         SepiaFilterEnabled = _settingsService.VisualFilter == ReaderVisualFilter.Sepia;
         RightToLeftMangaMode = _settingsService.RightToLeftMangaMode;
+        VolumeButtonNavigationEnabled = _settingsService.VolumeButtonNavigationEnabled;
         SelectedLayoutModeIndex = _settingsService.LayoutMode switch
         {
             ReaderLayoutMode.SinglePage => 0,
@@ -259,6 +263,8 @@ public partial class SettingsViewModel : BaseViewModel
     }
 
     partial void OnRightToLeftMangaModeChanged(bool value) => _settingsService.RightToLeftMangaMode = value;
+
+    partial void OnVolumeButtonNavigationEnabledChanged(bool value) => _settingsService.VolumeButtonNavigationEnabled = value;
 
     partial void OnSelectedLayoutModeIndexChanged(int value)
     {

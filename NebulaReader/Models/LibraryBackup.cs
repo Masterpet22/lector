@@ -23,6 +23,7 @@ public sealed class BackupGlobalPreferences
     public PageFitMode PageFitMode { get; set; }
     public bool RightToLeftManga { get; set; }
     public ReaderVisualFilter VisualFilter { get; set; }
+    public bool? VolumeButtonNavigationEnabled { get; set; }
     public string? OnlineTagLanguage { get; set; }
 }
 

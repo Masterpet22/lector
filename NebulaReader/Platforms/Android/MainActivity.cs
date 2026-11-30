@@ -68,4 +68,29 @@ public class MainActivity : MauiAppCompatActivity
         FilePickerService.TryCompleteBookPickResult(requestCode, resultCode, data);
         FilePickerService.TryCompleteBackupSaveResult(requestCode, resultCode, data);
     }
+
+    public override bool DispatchKeyEvent(Android.Views.KeyEvent? e)
+    {
+        if (e is { KeyCode: Android.Views.Keycode.VolumeUp or Android.Views.Keycode.VolumeDown })
+        {
+            var readerPage = Views.ReaderPage.ActiveInstance ?? Microsoft.Maui.Controls.Shell.Current?.CurrentPage as Views.ReaderPage;
+            if (readerPage is { CanHandleVolumePageNavigation: true })
+            {
+                if (e.Action == Android.Views.KeyEventActions.Down)
+                {
+                    var isVolumeUp = e.KeyCode == Android.Views.Keycode.VolumeUp;
+                    if (readerPage.TryHandleVolumePageNavigation(isVolumeUp))
+                    {
+                        return true;
+                    }
+                }
+                else if (e.Action == Android.Views.KeyEventActions.Up)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return base.DispatchKeyEvent(e);
+    }
 }

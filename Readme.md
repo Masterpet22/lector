@@ -119,6 +119,7 @@ El formato actual es `nebula-reader-data` versión 1. La importación valida tod
 | --- | --- |
 | Flechas izquierda / derecha | Navegar en la dirección visual, respetando el modo manga. |
 | `PageUp` / `PageDown` | Ir a páginas anteriores o siguientes. |
+| Subir / bajar volumen | Ir a la página siguiente o anterior cuando el atajo está activo en Configuración (incluso con el modo lectura bloqueado). |
 | Flechas arriba / abajo | Desplazar la lectura vertical o la imagen cuando admite desplazamiento. |
 | Barra espaciadora | Avanzar en el modo vertical continuo. |
 | Rueda del ratón | Desplazar la vista o cambiar de página, según el modo y el zoom. |
@@ -127,7 +128,7 @@ El formato actual es `nebula-reader-data` versión 1. La importación valida tod
 | `F11` | Activar o desactivar la pantalla completa. |
 | `Esc` | Cerrar un panel abierto; de otro modo, salir de pantalla completa o volver a la biblioteca. |
 
-En Android, utiliza los gestos táctiles del visor para ampliar y desplazar la página.
+En Android, utiliza los gestos táctiles del visor para ampliar y desplazar la página, o las teclas físicas de subir volumen (siguiente página) y bajar volumen (página anterior) cuando el atajo está activado en Configuración, incluso con el modo lectura bloqueado.
 
 ## Desarrollo
 

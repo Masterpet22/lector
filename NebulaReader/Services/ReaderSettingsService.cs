@@ -12,6 +12,7 @@ public sealed class ReaderSettingsService : IReaderSettingsService
     private const string MangaRtlKey = "reader_rtl_manga";
     private const string VerticalScrollKey = "reader_vertical_scroll";
     private const string DoublePageKey = "reader_double_page";
+    private const string VolumeButtonNavigationKey = "reader_volume_button_navigation";
     private const string LayoutModeKey = "reader_layout_mode";
     private const string PageFitModeKey = "reader_page_fit_mode";
 
@@ -152,6 +153,17 @@ public sealed class ReaderSettingsService : IReaderSettingsService
         {
             if (PageFitMode == value) return;
             AppPreferences.Set(PageFitModeKey, (int)value);
+            NotifyChanged();
+        }
+    }
+
+    public bool VolumeButtonNavigationEnabled
+    {
+        get => AppPreferences.Get(VolumeButtonNavigationKey, true);
+        set
+        {
+            if (VolumeButtonNavigationEnabled == value && AppPreferences.ContainsKey(VolumeButtonNavigationKey)) return;
+            AppPreferences.Set(VolumeButtonNavigationKey, value);
             NotifyChanged();
         }
     }

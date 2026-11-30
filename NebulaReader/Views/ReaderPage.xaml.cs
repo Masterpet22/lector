@@ -109,6 +109,33 @@ public partial class ReaderPage : ContentPage
 
     private ReaderViewModel? ViewModel => BindingContext as ReaderViewModel;
 
+    public static ReaderPage? ActiveInstance { get; private set; }
+
+    public bool CanHandleVolumePageNavigation =>
+        ViewModel is { IsVolumeButtonNavigationEnabled: true, TotalPages: > 0, IsReadingOptionsVisible: false, IsNavigationOverlayVisible: false };
+
+    public bool TryHandleVolumePageNavigation(bool isVolumeUp)
+    {
+        if (ViewModel is not { IsVolumeButtonNavigationEnabled: true, TotalPages: > 0 } vm)
+        {
+            return false;
+        }
+
+        if (vm.IsReadingOptionsVisible || vm.IsNavigationOverlayVisible)
+        {
+            return false;
+        }
+
+        // Subir volumen -> Siguiente página; Bajar volumen -> Página anterior.
+        // Sigue funcionando incluso cuando el modo lectura está bloqueado (IsReadingLocked).
+        ResetZoomAndVerticalPosition();
+        _activeContentBounds = SKRect.Empty;
+        var command = isVolumeUp ? vm.NextPageCommand : vm.PreviousPageCommand;
+        _ = command.ExecuteAsync(null);
+        InvalidateCanvasSurface();
+        return true;
+    }
+
     public ReaderPage(ReaderViewModel viewModel)
     {
         InitializeComponent();
@@ -200,6 +227,7 @@ public partial class ReaderPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        ActiveInstance = this;
 #if ANDROID
         AndroidSafeArea.Changed += OnAndroidSafeInsetsChanged;
         _safeInsets = AndroidSafeArea.Current;
@@ -1503,6 +1531,10 @@ public partial class ReaderPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        if (ReferenceEquals(ActiveInstance, this))
+        {
+            ActiveInstance = null;
+        }
 #if ANDROID
         AndroidSafeArea.Changed -= OnAndroidSafeInsetsChanged;
 #endif
@@ -1518,6 +1550,10 @@ public partial class ReaderPage : ContentPage
 
     public void PrepareForShutdown()
     {
+        if (ReferenceEquals(ActiveInstance, this))
+        {
+            ActiveInstance = null;
+        }
         StopTransientActivities();
         ViewModel?.SaveProgressForShutdown();
     }

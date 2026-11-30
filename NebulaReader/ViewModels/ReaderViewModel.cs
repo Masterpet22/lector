@@ -154,6 +154,7 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
     public partial ReaderVisualFilter VisualFilter { get; set; }
 
     public bool CanScrubPages => TotalPages > 1;
+    public bool IsVolumeButtonNavigationEnabled => _settingsService.VolumeButtonNavigationEnabled;
     public string RotationLockLabel => IsRotationLocked ? "Rot. Fija" : "Rot. Libre";
     public string DirectionModeLabel => IsRightToLeftManga ? "Manga (D→I)" : "Cómic (I→D)";
     public string PreviousVisualLabel => IsRightToLeftManga && !IsContinuousVertical ? "Siguiente" : "Anterior";
@@ -1201,7 +1202,9 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
         if (AppLifetime.IsShuttingDown) return;
         MainThread.BeginInvokeOnMainThread(() =>
         {
-            if (AppLifetime.IsShuttingDown || HasBookPreferences) return;
+            if (AppLifetime.IsShuttingDown) return;
+            OnPropertyChanged(nameof(IsVolumeButtonNavigationEnabled));
+            if (HasBookPreferences) return;
             SyncFromSettings();
             RaisePageContentReady();
         });

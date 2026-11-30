@@ -38,7 +38,8 @@ public class DeliveryFiveTests
                 LayoutMode = ReaderLayoutMode.ContinuousVertical,
                 PageFitMode = PageFitMode.FitWidth,
                 RightToLeftMangaMode = true,
-                VisualFilter = ReaderVisualFilter.Sepia
+                VisualFilter = ReaderVisualFilter.Sepia,
+                VolumeButtonNavigationEnabled = false
             };
             var sourceTagSettings = new TestOnlineTagSettings { Language = "fr" };
             using var data = new MemoryStream();
@@ -62,6 +63,7 @@ public class DeliveryFiveTests
             Assert.Equal(PageFitMode.FitWidth, targetSettings.PageFitMode);
             Assert.True(targetSettings.RightToLeftMangaMode);
             Assert.Equal(ReaderVisualFilter.Sepia, targetSettings.VisualFilter);
+            Assert.False(targetSettings.VolumeButtonNavigationEnabled);
             Assert.Equal("fr", targetTagSettings.Language);
             var restored = await target.GetBookByIdAsync(manga.Id);
             Assert.NotNull(restored);
@@ -153,6 +155,7 @@ public class DeliveryFiveTests
         public bool RightToLeftMangaMode { get; set; }
         public bool ContinuousVerticalScroll { get; set; }
         public bool DoublePageSpreadEnabled { get; set; }
+        public bool VolumeButtonNavigationEnabled { get; set; } = true;
         public ReaderLayoutMode LayoutMode { get; set; }
         public PageFitMode PageFitMode { get; set; }
     }

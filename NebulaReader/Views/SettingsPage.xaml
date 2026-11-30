@@ -84,6 +84,23 @@
                         <Switch Grid.Column="2" IsToggled="{Binding RightToLeftMangaMode}"
                                 SemanticProperties.Description="Lectura derecha a izquierda, manga" />
                     </Grid>
+
+                    <BoxView HeightRequest="1" BackgroundColor="{StaticResource SubtleBorder}" />
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" MinimumHeightRequest="48">
+                        <VerticalStackLayout Spacing="2" VerticalOptions="Center">
+                            <Label Text="Navegar páginas con teclas de volumen"
+                                   TextColor="{StaticResource TextPrimary}"
+                                   LineBreakMode="WordWrap" />
+                            <Label Text="Subir volumen avanza a la siguiente página y bajar volumen retrocede a la anterior, incluso con el modo lectura bloqueado."
+                                   TextColor="{StaticResource TextMuted}"
+                                   FontSize="11"
+                                   LineBreakMode="WordWrap" />
+                        </VerticalStackLayout>
+                        <Switch Grid.Column="1" IsToggled="{Binding VolumeButtonNavigationEnabled}"
+                                VerticalOptions="Center"
+                                SemanticProperties.Description="Navegar páginas con teclas de volumen" />
+                    </Grid>
                 </VerticalStackLayout>
             </Border>
 

@@ -14,6 +14,7 @@ public interface IReaderSettingsService
     bool RightToLeftMangaMode { get; set; }
     bool ContinuousVerticalScroll { get; set; }
     bool DoublePageSpreadEnabled { get; set; }
+    bool VolumeButtonNavigationEnabled { get; set; }
     ReaderLayoutMode LayoutMode { get; set; }
     PageFitMode PageFitMode { get; set; }
 }
