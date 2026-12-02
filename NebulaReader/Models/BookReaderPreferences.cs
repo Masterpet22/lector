@@ -12,4 +12,7 @@ public sealed class BookReaderPreferences
     public PageFitMode PageFitMode { get; set; }
     public bool RightToLeftManga { get; set; }
     public ReaderVisualFilter VisualFilter { get; set; }
+    public bool TextNightMode { get; set; }
+    public int TextFontPercent { get; set; } = 100;
+    public TextFontFamily TextFontFamily { get; set; }
 }

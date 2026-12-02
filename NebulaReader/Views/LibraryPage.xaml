@@ -551,25 +551,6 @@
             <CollectionView.Header>
                 <VerticalStackLayout Spacing="14" Padding="0,0,16,14"
                                      BindingContext="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel, x:DataType=views:LibraryPage}">
-                    <Border IsVisible="{Binding IsSelectionMode}" Style="{StaticResource SectionPanel}"
-                            StrokeShape="RoundRectangle 16" Padding="12">
-                        <VerticalStackLayout Spacing="8">
-                            <Label Text="{Binding SelectedDocumentCount, StringFormat='{0} seleccionados'}"
-                                   TextColor="{StaticResource NeonPurpleBright}" FontAttributes="Bold" />
-                            <FlexLayout Wrap="Wrap" Direction="Row" AlignItems="Center">
-                                <FlexLayout.Triggers>
-                                    <DataTrigger TargetType="FlexLayout" Binding="{Binding IsDownloadingTags}" Value="True">
-                                        <Setter Property="IsEnabled" Value="False" />
-                                    </DataTrigger>
-                                </FlexLayout.Triggers>
-                                <Button Text="Buscar metadatos" Clicked="OnSelectedDownloadTagsClicked" Margin="0,0,6,6" />
-                                <Button Text="Leídos" Clicked="OnSelectedReadClicked" Margin="0,0,6,6" />
-                                <Button Text="No leídos" Clicked="OnSelectedUnreadClicked" Margin="0,0,6,6" />
-                                <Button Text="Quitar" Clicked="OnSelectedRemoveClicked" Margin="0,0,6,6" />
-                                <Button Text="Cancelar" Clicked="OnSelectionCancelClicked" Margin="0,0,6,6" />
-                            </FlexLayout>
-                        </VerticalStackLayout>
-                    </Border>
                     <VerticalStackLayout IsVisible="{Binding IsDownloadingTags}" Spacing="6">
                         <Label Text="{Binding TagDownloadProgress}" LineBreakMode="WordWrap" />
                         <Button Text="Detener descarga" Clicked="OnStopTagDownloadClicked" HorizontalOptions="Start" />
@@ -716,6 +697,27 @@
                 <StaticResource Key="CardRowTemplate" />
             </CollectionView.ItemTemplate>
         </CollectionView>
+
+        <Border Grid.Row="1" ZIndex="1" VerticalOptions="Start" Margin="0,0,16,0"
+                IsVisible="{Binding IsSelectionMode}" Style="{StaticResource SectionPanel}"
+                StrokeShape="RoundRectangle 16" Padding="12">
+            <VerticalStackLayout Spacing="8">
+                <Label Text="{Binding SelectedDocumentCount, StringFormat='{0} seleccionados'}"
+                       TextColor="{StaticResource NeonPurpleBright}" FontAttributes="Bold" />
+                <FlexLayout Wrap="Wrap" Direction="Row" AlignItems="Center">
+                    <FlexLayout.Triggers>
+                        <DataTrigger TargetType="FlexLayout" Binding="{Binding IsDownloadingTags}" Value="True">
+                            <Setter Property="IsEnabled" Value="False" />
+                        </DataTrigger>
+                    </FlexLayout.Triggers>
+                    <Button Text="Buscar metadatos" Clicked="OnSelectedDownloadTagsClicked" Margin="0,0,6,6" />
+                    <Button Text="Leídos" Clicked="OnSelectedReadClicked" Margin="0,0,6,6" />
+                    <Button Text="No leídos" Clicked="OnSelectedUnreadClicked" Margin="0,0,6,6" />
+                    <Button Text="Quitar" Clicked="OnSelectedRemoveClicked" Margin="0,0,6,6" />
+                    <Button Text="Cancelar" Clicked="OnSelectionCancelClicked" Margin="0,0,6,6" />
+                </FlexLayout>
+            </VerticalStackLayout>
+        </Border>
 
         <!-- Pie de estado -->
         <Border x:Name="LibraryFooterBorder"

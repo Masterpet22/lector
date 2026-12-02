@@ -36,7 +36,7 @@ public partial class SettingsPage : ContentPage
             WindowsFileAssociations.Register();
 #endif
             await DisplayAlertAsync("Formatos registrados",
-                "Selecciona Nebula Reader en Aplicaciones predeterminadas y asígnale .cbz, .cbr y .pdf. Tus elecciones actuales se conservan hasta que las cambies.", "Continuar");
+                "Selecciona Nebula Reader en Aplicaciones predeterminadas y asígnale .cbz, .cbr, .pdf y .epub. Tus elecciones actuales se conservan hasta que las cambies.", "Continuar");
             await Launcher.Default.OpenAsync("ms-settings:defaultapps");
         }
         catch (Exception ex)

@@ -32,9 +32,9 @@
                 <VerticalStackLayout Spacing="12">
                     <Label Text="ABRIR DOCUMENTOS" TextColor="{StaticResource NeonPurpleBright}"
                            FontFamily="OpenSansSemibold" FontSize="12" CharacterSpacing="1.4" />
-                    <Label Text="Ofrece Nebula Reader para abrir CBZ, CBR y PDF. Después elige los formatos en Aplicaciones predeterminadas de Windows."
+                    <Label Text="Ofrece Nebula Reader para abrir CBZ, CBR, PDF y EPUB. Después elige los formatos en Aplicaciones predeterminadas de Windows."
                            TextColor="{StaticResource TextSecondary}" FontSize="13" LineBreakMode="WordWrap" />
-                    <Button Text="Registrar CBZ, CBR y PDF" Clicked="OnRegisterFileAssociationsClicked" />
+                    <Button Text="Registrar CBZ, CBR, PDF y EPUB" Clicked="OnRegisterFileAssociationsClicked" />
                     <Label Text="Conserva la aplicación en esta carpeta después del registro."
                            TextColor="{StaticResource TextMuted}" FontSize="11" LineBreakMode="WordWrap" />
                 </VerticalStackLayout>

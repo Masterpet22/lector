@@ -74,6 +74,8 @@ public static class MauiProgram
         // Páginas / Vistas (Transient)
         builder.Services.AddTransient<LibraryPage>();
         builder.Services.AddTransient<ReaderPage>();
+        builder.Services.AddTransient<EpubReaderPage>();
+        builder.Services.AddTransient<PdfAdaptiveReaderPage>();
         builder.Services.AddTransient<SettingsPage>();
 
 #if DEBUG

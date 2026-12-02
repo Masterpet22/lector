@@ -44,6 +44,7 @@
               <uap:FileType>.cbz</uap:FileType>
               <uap:FileType>.cbr</uap:FileType>
               <uap:FileType>.pdf</uap:FileType>
+              <uap:FileType>.epub</uap:FileType>
             </uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>

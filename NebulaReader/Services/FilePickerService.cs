@@ -9,10 +9,11 @@ public partial class FilePickerService : IFilePickerService
     {
         ".cbz",
         ".cbr",
-        ".pdf"
+        ".pdf",
+        ".epub"
     };
 
-    private static readonly string[] PickerExtensions = [".cbz", ".cbr", ".pdf"];
+    private static readonly string[] PickerExtensions = [".cbz", ".cbr", ".pdf", ".epub"];
 
     public async Task<string?> PickBookFileAsync(CancellationToken ct = default)
     {
@@ -24,13 +25,13 @@ public partial class FilePickerService : IFilePickerService
 
         var fileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
         {
-            { DevicePlatform.Android, new[] { "application/pdf", "application/vnd.comicbook+zip", "application/vnd.comicbook-rar", "application/zip", "application/x-rar-compressed", "*/*" } },
+            { DevicePlatform.Android, new[] { "application/pdf", "application/epub+zip", "application/vnd.comicbook+zip", "application/vnd.comicbook-rar", "application/zip", "application/x-rar-compressed", "*/*" } },
             { DevicePlatform.WinUI, PickerExtensions }
         });
 
         var result = await FilePicker.Default.PickAsync(new PickOptions
         {
-            PickerTitle = "Selecciona un cómic (.cbz, .cbr) o PDF",
+            PickerTitle = "Selecciona un CBZ, CBR, PDF o EPUB",
             FileTypes = fileTypes
         });
 

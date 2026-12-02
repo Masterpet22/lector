@@ -44,14 +44,17 @@ public partial class BookSourceFactory : IBookSourceFactory
                 }
             }
 
-            if (format is BookFormat.Cbz or BookFormat.Cbr)
+            if (format is BookFormat.Cbz or BookFormat.Cbr or BookFormat.Epub)
             {
                 var seekableStream = await EnsureSeekableAsync(stream, ct).ConfigureAwait(false);
                 try
                 {
-                    return format == BookFormat.Cbz
-                        ? new CbzBookSource(title, seekableStream, leaveOpen: false)
-                        : new CbrBookSource(title, seekableStream, leaveOpen: false);
+                    return format switch
+                    {
+                        BookFormat.Cbz => new CbzBookSource(title, seekableStream, leaveOpen: false),
+                        BookFormat.Cbr => new CbrBookSource(title, seekableStream, leaveOpen: false),
+                        _ => new EpubBookSource(title, seekableStream)
+                    };
                 }
                 catch
                 {
@@ -61,7 +64,7 @@ public partial class BookSourceFactory : IBookSourceFactory
             }
 
             await stream.DisposeAsync().ConfigureAwait(false);
-            throw new NotSupportedException($"Formato no soportado para '{filePathOrUri}'. Se esperaba CBZ, CBR o PDF.");
+            throw new NotSupportedException($"Formato no soportado para '{filePathOrUri}'. Se esperaba CBZ, CBR, PDF o EPUB.");
         }
         catch
         {
@@ -128,7 +131,8 @@ public partial class BookSourceFactory : IBookSourceFactory
         // 1. Inspección por magic bytes (prevalece frente a extensiones mal renombradas)
         if (IsZipSignature(headerBytes))
         {
-            return BookFormat.Cbz;
+            return fileNameOrExtension?.EndsWith(".epub", StringComparison.OrdinalIgnoreCase) == true ||
+                headerBytes.IndexOf("application/epub+zip"u8) >= 0 ? BookFormat.Epub : BookFormat.Cbz;
         }
 
         if (headerBytes.Length >= RarMagicPrefix.Length &&
@@ -175,6 +179,7 @@ public partial class BookSourceFactory : IBookSourceFactory
             ".cbz" or ".zip" => BookFormat.Cbz,
             ".cbr" or ".rar" => BookFormat.Cbr,
             ".pdf" => BookFormat.Pdf,
+            ".epub" => BookFormat.Epub,
             _ => BookFormat.Unknown
         };
     }

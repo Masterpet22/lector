@@ -30,7 +30,9 @@ public partial class LibraryPage : ContentPage
     private bool _tagPickerStopRequested;
     private Border? _pressedCard;
     private Point _pressPosition;
+    private Point _pressCollectionPosition;
     private bool _dragSelecting;
+    private readonly LibraryDragScrollGesture _dragScrollGesture = new();
     private IDispatcherTimer? _selectionScrollTimer;
     private int _selectionScrollDirection;
     private int _selectionScrollRow = -1;
@@ -41,6 +43,10 @@ public partial class LibraryPage : ContentPage
     private readonly ExternalDocumentOpenService _externalDocuments;
 #if WINDOWS
     private Microsoft.UI.Xaml.UIElement? _selectionWindowRoot;
+    private Microsoft.UI.Xaml.Input.Pointer? _selectionNativePointer;
+    private bool _selectionPointerCaptured;
+#elif ANDROID
+    private bool _selectionPointerCaptured;
 #endif
 
     public LibraryViewModel ViewModel { get; }
@@ -127,6 +133,7 @@ public partial class LibraryPage : ContentPage
         CancelPendingHold();
         _dragSelecting = false;
         StopSelectionAutoScroll();
+        ReleaseSelectionPointer();
 #if WINDOWS
         DetachSelectionKeyboard();
 #endif
@@ -226,6 +233,7 @@ public partial class LibraryPage : ContentPage
         CancelPendingHold();
         _pressedCard = card;
         _pressPosition = e.GetPosition(card) ?? Point.Zero;
+        _pressCollectionPosition = e.GetPosition(LibraryCollection) ?? Point.Zero;
         _holdCts = new CancellationTokenSource();
         _ = BeginSelectionAfterHoldAsync(card, item, _holdCts.Token);
     }
@@ -243,8 +251,10 @@ public partial class LibraryPage : ContentPage
                 _selectionAnchorIndex = ViewModel.DisplayItems.IndexOf(item);
                 _keyboardIndex = _selectionAnchorIndex;
                 _dragSelecting = true;
+                _dragScrollGesture.Begin(_pressCollectionPosition.Y);
+                _selectionPointerX = _pressCollectionPosition.X;
                 _suppressNextTapItem = item;
-                StartSelectionAutoScroll();
+                CaptureSelectionPointer();
             });
         }
         catch (OperationCanceledException) { }
@@ -252,6 +262,7 @@ public partial class LibraryPage : ContentPage
 
     private void OnSelectionPointerMoved(object? sender, PointerEventArgs e)
     {
+        if (_dragSelecting && IsSelectionPointerCaptured()) return;
         if (!_dragSelecting)
         {
             if (_pressedCard is { } card && e.GetPosition(card) is { } point
@@ -261,18 +272,27 @@ public partial class LibraryPage : ContentPage
         }
 
         if (e.GetPosition(LibraryCollection) is { } collectionPoint)
-        {
-            _selectionPointerX = collectionPoint.X;
-            var edge = Math.Min(72, LibraryCollection.Height * 0.15);
-            _selectionScrollDirection = collectionPoint.Y < edge ? -1
-                : collectionPoint.Y > LibraryCollection.Height - edge ? 1 : 0;
-            if (_selectionScrollDirection == 0) _selectionScrollRow = -1;
-        }
+            UpdateSelectionPointer(collectionPoint);
+    }
+
+    private void UpdateSelectionPointer(Point collectionPoint)
+    {
+        if (!_dragSelecting) return;
+        _selectionPointerX = collectionPoint.X;
+        var (direction, interval) = _dragScrollGesture.Update(collectionPoint.Y,
+            LibraryCollection.Height, collectionPoint.X - _pressCollectionPosition.X);
+        if (direction != _selectionScrollDirection) _selectionScrollRow = -1;
+        _selectionScrollDirection = direction;
+        if (direction == 0) StopSelectionAutoScroll();
+        else StartSelectionAutoScroll(interval);
 
         foreach (var card in _visibleSelectableCards.ToArray())
         {
-            if (card.BindingContext is not LibraryDisplayItem item || e.GetPosition(card) is not { } point) continue;
-            if (point.X >= 0 && point.Y >= 0 && point.X <= card.Width && point.Y <= card.Height)
+            if (card.BindingContext is not LibraryDisplayItem item) continue;
+            if (!TryGetCardBounds(card, out var bounds)) continue;
+            var localX = collectionPoint.X - bounds.X;
+            var localY = collectionPoint.Y - bounds.Y;
+            if (localX >= 0 && localY >= 0 && localX <= card.Width && localY <= card.Height)
             {
                 var index = ViewModel.DisplayItems.IndexOf(item);
                 if (index >= 0 && index != _keyboardIndex)
@@ -287,9 +307,15 @@ public partial class LibraryPage : ContentPage
 
     private void OnSelectionPointerReleased(object? sender, PointerEventArgs e)
     {
+        EndSelectionDrag();
+    }
+
+    private void EndSelectionDrag()
+    {
         CancelPendingHold();
         _dragSelecting = false;
         StopSelectionAutoScroll();
+        ReleaseSelectionPointer();
         var suppressedItem = _suppressNextTapItem;
         if (suppressedItem != null)
             Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(500), () =>
@@ -306,13 +332,16 @@ public partial class LibraryPage : ContentPage
         _pressedCard = null;
     }
 
-    private void StartSelectionAutoScroll()
+    private void StartSelectionAutoScroll(TimeSpan interval)
     {
         _selectionScrollTimer ??= Dispatcher.CreateTimer();
-        _selectionScrollTimer.Interval = TimeSpan.FromMilliseconds(110);
-        _selectionScrollTimer.Tick -= OnSelectionScrollTick;
-        _selectionScrollTimer.Tick += OnSelectionScrollTick;
-        _selectionScrollTimer.Start();
+        _selectionScrollTimer.Interval = interval;
+        if (!_selectionScrollTimer.IsRunning)
+        {
+            _selectionScrollTimer.Tick -= OnSelectionScrollTick;
+            _selectionScrollTimer.Tick += OnSelectionScrollTick;
+            _selectionScrollTimer.Start();
+        }
     }
 
     private void StopSelectionAutoScroll()
@@ -320,6 +349,35 @@ public partial class LibraryPage : ContentPage
         _selectionScrollDirection = 0;
         _selectionScrollRow = -1;
         _selectionScrollTimer?.Stop();
+    }
+
+    private bool TryGetCardBounds(Border card, out Rect bounds)
+    {
+#if WINDOWS
+        if (card.Handler?.PlatformView is Microsoft.UI.Xaml.UIElement nativeCard &&
+            LibraryCollection.Handler?.PlatformView is Microsoft.UI.Xaml.UIElement nativeCollection)
+        {
+            var origin = nativeCard.TransformToVisual(nativeCollection)
+                .TransformPoint(new Windows.Foundation.Point(0, 0));
+            bounds = new Rect(origin.X, origin.Y, card.Width, card.Height);
+            return true;
+        }
+#elif ANDROID
+        if (card.Handler?.PlatformView is Android.Views.View nativeCard &&
+            LibraryCollection.Handler?.PlatformView is Android.Views.View nativeCollection)
+        {
+            var cardLocation = new int[2];
+            var collectionLocation = new int[2];
+            nativeCard.GetLocationOnScreen(cardLocation);
+            nativeCollection.GetLocationOnScreen(collectionLocation);
+            var density = nativeCollection.Resources?.DisplayMetrics?.Density ?? 1;
+            bounds = new Rect((cardLocation[0] - collectionLocation[0]) / density,
+                (cardLocation[1] - collectionLocation[1]) / density, card.Width, card.Height);
+            return true;
+        }
+#endif
+        bounds = Rect.Zero;
+        return false;
     }
 
     private void OnSelectionScrollTick(object? sender, EventArgs e)
@@ -419,12 +477,24 @@ public partial class LibraryPage : ContentPage
         DetachSelectionKeyboard();
         _selectionWindowRoot = root;
         root.PreviewKeyDown += OnSelectionPreviewKeyDown;
+        root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnNativeSelectionPointerPressed), true);
+        root.PointerMoved += OnNativeSelectionPointerMoved;
+        root.PointerReleased += OnNativeSelectionPointerReleased;
+        root.PointerCanceled += OnNativeSelectionPointerCanceled;
+        root.PointerCaptureLost += OnNativeSelectionPointerCaptureLost;
     }
 
     private void DetachSelectionKeyboard()
     {
         if (_selectionWindowRoot == null) return;
         _selectionWindowRoot.PreviewKeyDown -= OnSelectionPreviewKeyDown;
+        _selectionWindowRoot.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnNativeSelectionPointerPressed));
+        _selectionWindowRoot.PointerMoved -= OnNativeSelectionPointerMoved;
+        _selectionWindowRoot.PointerReleased -= OnNativeSelectionPointerReleased;
+        _selectionWindowRoot.PointerCanceled -= OnNativeSelectionPointerCanceled;
+        _selectionWindowRoot.PointerCaptureLost -= OnNativeSelectionPointerCaptureLost;
         _selectionWindowRoot = null;
     }
 

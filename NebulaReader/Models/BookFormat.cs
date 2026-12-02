@@ -8,7 +8,8 @@ public enum BookFormat
     Unknown = 0,
     Cbz = 1,
     Cbr = 2,
-    Pdf = 3
+    Pdf = 3,
+    Epub = 4
 }
 
 /// <summary>

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using NebulaReader.Models;
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace NebulaReader.Services;
 
@@ -317,6 +318,11 @@ public class LibraryService : ILibraryService
 
     private static async Task<string> FingerprintAsync(IBookSource source, CancellationToken ct)
     {
+        if (source is EpubBookSource epub)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(epub.BuildChapterHtml(0))));
+        }
         await using var page = await source.GetPageStreamAsync(0, ct).ConfigureAwait(false);
         var hash = await SHA256.HashDataAsync(page, ct).ConfigureAwait(false);
         return Convert.ToHexString(hash);

@@ -16,6 +16,8 @@ public interface ILibraryDatabase
     void UpdateProgressSynchronously(ReadingProgress progress) => UpdateProgressAsync(progress).GetAwaiter().GetResult();
     Task<IReadOnlyList<int>> GetBookmarkedPagesAsync(string bookId, CancellationToken ct = default);
     Task SetBookmarkAsync(string bookId, int pageNumber, bool bookmarked, CancellationToken ct = default);
+    Task<IReadOnlyList<EpubBookmark>> GetEpubBookmarksAsync(string bookId, CancellationToken ct = default);
+    Task SetEpubBookmarkAsync(EpubBookmark bookmark, bool bookmarked, CancellationToken ct = default);
     Task<BookReaderPreferences?> GetReaderPreferencesAsync(string bookId, CancellationToken ct = default);
     Task SaveReaderPreferencesAsync(BookReaderPreferences preferences, CancellationToken ct = default);
     Task DeleteReaderPreferencesAsync(string bookId, CancellationToken ct = default);

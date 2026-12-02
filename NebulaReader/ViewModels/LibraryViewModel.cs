@@ -245,7 +245,7 @@ public partial class LibraryViewModel : BaseViewModel
     [RelayCommand]
     private void ToggleFilterPanel() => IsFilterPanelExpanded = !IsFilterPanelExpanded;
 
-    public IReadOnlyList<string> FormatOptions { get; } = ["Todos los formatos", "CBZ", "CBR", "PDF"];
+    public IReadOnlyList<string> FormatOptions { get; } = ["Todos los formatos", "CBZ", "CBR", "PDF", "EPUB"];
     public IReadOnlyList<string> StatusOptions { get; } = ["Todos los estados", "No leído", "Leyendo", "Completado"];
     public IReadOnlyList<string> GroupingOptions { get; } = ["Series", "Etiquetas", "Documentos"];
     public IReadOnlyList<TagFilterOption> TagOptions { get; private set; } =
@@ -301,7 +301,7 @@ public partial class LibraryViewModel : BaseViewModel
     public string EmptyTitle => HasActiveFilters ? "No hay resultados" : "Tu biblioteca está vacía";
     public string EmptyMessage => HasActiveFilters
         ? "Prueba otra búsqueda o limpia los filtros para ver tus documentos."
-        : "Pulsa Añadir para importar un cómic o PDF, o escanear una carpeta.";
+        : "Pulsa Añadir para importar un CBZ, CBR, PDF o EPUB, o escanear una carpeta.";
     private int _matchingBookCount;
     private bool _clearingFilters;
 
@@ -552,7 +552,7 @@ public partial class LibraryViewModel : BaseViewModel
             RebuildDisplayItems();
 
             StatusMessage = $"Importado: {book.Title}";
-            await Shell.Current.GoToAsync("ReaderPage", new Dictionary<string, object>
+            await Shell.Current.GoToAsync(book.Format == BookFormat.Epub ? "EpubReaderPage" : "ReaderPage", new Dictionary<string, object>
             {
                 { "Book", book }
             });
@@ -822,7 +822,7 @@ public partial class LibraryViewModel : BaseViewModel
             catch (Exception ex) { StatusMessage = $"No se pudo recuperar el documento: {ex.Message}"; }
             return;
         }
-        await Shell.Current.GoToAsync("ReaderPage", new Dictionary<string, object>
+        await Shell.Current.GoToAsync(book.Format == BookFormat.Epub ? "EpubReaderPage" : "ReaderPage", new Dictionary<string, object>
         {
             { "Book", book }
         });
@@ -948,7 +948,7 @@ public partial class LibraryViewModel : BaseViewModel
         OnPropertyChanged(nameof(HasNoContinueReading));
 
         var result = LibraryBrowseService.Browse(Books, _activeGroupKey, SearchText,
-            SelectedFormatIndex is >= 1 and <= 3 ? (BookFormat)SelectedFormatIndex : null,
+            SelectedFormatIndex is >= 1 and <= 4 ? (BookFormat)SelectedFormatIndex : null,
             SelectedStatusIndex is >= 1 and <= 3 ? (ReadingStatus)(SelectedStatusIndex - 1) : null,
             SelectedTagFilter?.Tag, SelectedTagFilter?.WithoutTags == true,
             (LibraryGrouping)Math.Clamp(SelectedGroupingIndex, 0, 2));

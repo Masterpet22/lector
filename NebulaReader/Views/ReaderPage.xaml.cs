@@ -150,6 +150,27 @@ public partial class ReaderPage : ContentPage
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
     }
 
+    private async void OnAdaptivePdfClicked(object? sender, EventArgs e)
+    {
+        if (ViewModel?.CurrentBook is not { Format: BookFormat.Pdf } book) return;
+        ViewModel.IsReadingOptionsVisible = false;
+        await Shell.Current.GoToAsync(nameof(PdfAdaptiveReaderPage), new Dictionary<string, object>
+        {
+            ["Book"] = book,
+            ["Page"] = ViewModel.CurrentPageIndex + 1
+        });
+    }
+
+    public async Task GoToPdfPageAsync(int pageNumber, int textOffset, double scrollFraction)
+    {
+        if (ViewModel?.CurrentBook?.Format == BookFormat.Pdf)
+        {
+            await ViewModel.GoToPageAsync(pageNumber - 1);
+            ViewModel.CurrentBook.PdfTextOffset = Math.Max(0, textOffset);
+            ViewModel.CurrentBook.PdfScrollFraction = Math.Clamp(scrollFraction, 0, 1);
+        }
+    }
+
     private void ConfigureSurfaceView()
     {
 #if ANDROID
@@ -457,7 +478,9 @@ public partial class ReaderPage : ContentPage
         canvas.Save();
         canvas.SetMatrix(transform);
 
-        var filterPaint = GetCachedFilterPaint(vm.VisualFilter);
+        // PDF pages may contain illustrations and scans. Keep their pixels untouched.
+        var filterPaint = vm.CurrentBook?.Format == BookFormat.Pdf
+            ? null : GetCachedFilterPaint(vm.VisualFilter);
 
         if (vm.IsContinuousVertical)
         {

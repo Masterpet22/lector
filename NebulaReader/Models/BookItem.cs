@@ -28,6 +28,12 @@ public partial class BookItem : ObservableObject
     [ObservableProperty]
     public partial int CurrentPage { get; set; } = 1;
 
+    public string? EpubSpinePath { get; set; }
+    public int EpubTextOffset { get; set; }
+    public double EpubScrollFraction { get; set; }
+    public int PdfTextOffset { get; set; }
+    public double PdfScrollFraction { get; set; }
+
     [ObservableProperty]
     public partial string? CoverThumbnailPath { get; set; }
 

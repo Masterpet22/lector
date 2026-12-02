@@ -67,7 +67,7 @@ public partial class FilePickerService
             var nameColumn = cursor?.GetColumnIndex(IOpenableColumns.DisplayName) ?? -1;
             if (cursor == null || !cursor.MoveToFirst() || nameColumn < 0 ||
                 !IsSupportedBookFileName(cursor.GetString(nameColumn)))
-                throw new InvalidOperationException("Selecciona un archivo CBZ, CBR o PDF.");
+                throw new InvalidOperationException("Selecciona un archivo CBZ, CBR, PDF o EPUB.");
             resolver.TakePersistableUriPermission(uri, ActivityFlags.GrantReadUriPermission);
             tcs.TrySetResult(uri.ToString());
         }

@@ -175,6 +175,18 @@ public class LibraryBrowseTests
         Assert.Equal("cover.jpg", card.Cover1);
     }
 
+    [Fact]
+    public void EpubUsesChapterAndContentPositionForProgress()
+    {
+        var book = new BookItem { Format = BookFormat.Epub, Status = ReadingStatus.Reading,
+            CurrentPage = 2, TotalPages = 2, EpubScrollFraction = .4 };
+
+        Assert.Contains(book, LibraryBrowseService.GetContinueReading([book]));
+        Assert.Equal(.7, LibraryBrowseService.GetProgress(book), 5);
+        Assert.StartsWith("Cap. 2/2", LibraryBrowseService.GetProgressText(book));
+        Assert.Contains("70", LibraryBrowseService.GetProgressText(book));
+    }
+
     [Theory]
     [InlineData(-5, 100, 0)]
     [InlineData(200, 100, 1)]

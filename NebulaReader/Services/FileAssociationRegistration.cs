@@ -17,7 +17,7 @@ public static class FileAssociationRegistration
         var entries = new List<FileAssociationRegistryEntry>
         {
             new(capabilities, "ApplicationName", "Nebula Reader"),
-            new(capabilities, "ApplicationDescription", "Lector de cómics CBZ, CBR y documentos PDF"),
+            new(capabilities, "ApplicationDescription", "Lector de CBZ, CBR, PDF y EPUB"),
             new(capabilities, "ApplicationIcon", $"\"{executablePath}\",0"),
             new(@"Software\RegisteredApplications", "Nebula Reader", capabilities),
             new(application, "FriendlyAppName", "Nebula Reader"),

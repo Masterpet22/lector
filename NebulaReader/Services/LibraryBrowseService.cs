@@ -106,19 +106,22 @@ public static class LibraryBrowseService
 
     public static IReadOnlyList<BookItem> GetContinueReading(IEnumerable<BookItem> books) => books
         .Where(book => book.Status == ReadingStatus.Reading &&
-            (book.TotalPages <= 0 || book.CurrentPage < book.TotalPages))
+            (book.Format == BookFormat.Epub || book.TotalPages <= 0 || book.CurrentPage < book.TotalPages))
         .OrderByDescending(book => book.LastReadAtUtc)
         .ThenBy(book => book.Title, NaturalSortComparer.Instance)
         .ThenBy(book => book.Id, StringComparer.Ordinal)
         .ToList();
 
     public static double GetProgress(BookItem book) => book.TotalPages > 0
-        ? Math.Clamp((double)book.CurrentPage / book.TotalPages, 0, 1)
+        ? book.Format == BookFormat.Epub
+            ? Math.Clamp((Math.Clamp(book.CurrentPage, 1, book.TotalPages) - 1 +
+                Math.Clamp(book.EpubScrollFraction, 0, 1)) / book.TotalPages, 0, 1)
+            : Math.Clamp((double)book.CurrentPage / book.TotalPages, 0, 1)
         : 0;
 
     public static string GetProgressText(BookItem book) => book.TotalPages > 0
-        ? $"Pág. {Math.Clamp(book.CurrentPage, 1, book.TotalPages)}/{book.TotalPages} · {GetProgress(book):P0}"
-        : $"Pág. {Math.Max(1, book.CurrentPage)} · Total desconocido";
+        ? $"{(book.Format == BookFormat.Epub ? "Cap." : "Pág.")} {Math.Clamp(book.CurrentPage, 1, book.TotalPages)}/{book.TotalPages} · {GetProgress(book):P0}"
+        : $"{(book.Format == BookFormat.Epub ? "Cap." : "Pág.")} {Math.Max(1, book.CurrentPage)} · Total desconocido";
 
     private static bool Contains(string? value, string query) =>
         value?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;

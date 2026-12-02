@@ -88,7 +88,11 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
     public bool HasBookmarks => BookmarkPages.Count > 0;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPdfBook))]
+    [NotifyPropertyChangedFor(nameof(FilterModeLabel))]
     public partial BookItem? CurrentBook { get; set; }
+
+    public bool IsPdfBook => CurrentBook?.Format == BookFormat.Pdf;
 
     [ObservableProperty]
     public partial int CurrentPageIndex { get; set; }
@@ -181,7 +185,9 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
     public string FullScreenButtonLabel => IsFullScreen ? "Ventana" : "Pant. Completa";
     public string FullScreenActionDescription => IsFullScreen ? "Salir de pantalla completa" : "Activar pantalla completa";
     public string FullScreenIcon => IsFullScreen ? "nebula_fullscreen_exit.png" : "nebula_fullscreen_enter.png";
-    public string FilterModeLabel => VisualFilter switch
+    public string FilterModeLabel => IsPdfBook
+        ? (VisualFilter == ReaderVisualFilter.None ? "Entorno: Normal" : "Entorno: Oscuro")
+        : VisualFilter switch
     {
         ReaderVisualFilter.NightInvert => "Filtro: Nocturno",
         ReaderVisualFilter.Sepia => "Filtro: Sepia",
@@ -413,6 +419,11 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
         if (CurrentBook == null || TotalPages <= 0) return;
 
         var clamped = Math.Clamp(pageIndex, 0, TotalPages - 1);
+        if (clamped != CurrentPageIndex && CurrentBook.Format == BookFormat.Pdf)
+        {
+            CurrentBook.PdfTextOffset = 0;
+            CurrentBook.PdfScrollFraction = 0;
+        }
         if (clamped == CurrentPageIndex && _pageCacheService.ContainsPage(CurrentBook.Id, clamped))
         {
             return;
@@ -555,7 +566,9 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
     [RelayCommand]
     private Task CycleVisualFilterAsync()
     {
-        return ChangeBookPreferencesAsync(p => p.VisualFilter = p.VisualFilter switch
+        return ChangeBookPreferencesAsync(p => p.VisualFilter = IsPdfBook
+            ? (p.VisualFilter == ReaderVisualFilter.None ? ReaderVisualFilter.NightInvert : ReaderVisualFilter.None)
+            : p.VisualFilter switch
         {
             ReaderVisualFilter.None => ReaderVisualFilter.NightInvert,
             ReaderVisualFilter.NightInvert => ReaderVisualFilter.Sepia,
@@ -658,6 +671,8 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
                 BookId = CurrentBook.Id,
                 CurrentPage = CurrentPageIndex + 1,
                 TotalPages = TotalPages,
+                PdfTextOffset = CurrentBook.Format == BookFormat.Pdf ? CurrentBook.PdfTextOffset : 0,
+                PdfScrollFraction = CurrentBook.Format == BookFormat.Pdf ? CurrentBook.PdfScrollFraction : 0,
                 UpdatedAtUtc = DateTime.UtcNow
             });
         }
@@ -1255,7 +1270,12 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
         {
             var book = CurrentBook;
             if (book == null || !IsBookPreferencesReady) return;
-            var preferences = CaptureReaderPreferences(book.Id);
+            var preferences = await _libraryService.GetReaderPreferencesAsync(book.Id)
+                ?? CaptureReaderPreferences(book.Id);
+            preferences.LayoutMode = LayoutMode;
+            preferences.PageFitMode = PageFitMode;
+            preferences.RightToLeftManga = IsRightToLeftManga;
+            preferences.VisualFilter = VisualFilter;
             change(preferences);
             await _libraryService.SaveReaderPreferencesAsync(preferences);
             if (CurrentBook?.Id != book.Id) return;
@@ -1334,6 +1354,8 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
             BookId = CurrentBook.Id,
             CurrentPage = CurrentPageIndex + 1,
             TotalPages = TotalPages,
+            PdfTextOffset = CurrentBook.Format == BookFormat.Pdf ? CurrentBook.PdfTextOffset : 0,
+            PdfScrollFraction = CurrentBook.Format == BookFormat.Pdf ? CurrentBook.PdfScrollFraction : 0,
             UpdatedAtUtc = DateTime.UtcNow
         });
     }

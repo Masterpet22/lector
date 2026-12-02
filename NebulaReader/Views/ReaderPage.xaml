@@ -165,6 +165,8 @@
                             ContentLayout="Left,8" Style="{StaticResource HudButton}"
                             IsEnabled="{Binding IsBookPreferencesReady}"
                             Command="{Binding CycleVisualFilterCommand}" />
+                    <Button Text="Texto adaptable" Style="{StaticResource HudButton}"
+                            IsVisible="{Binding IsPdfBook}" Clicked="OnAdaptivePdfClicked" />
                     <Button Text="{Binding RotationLockLabel}" Style="{StaticResource HudButton}"
                             Command="{Binding ToggleRotationLockCommand}" />
                     <Button Text="Restablecer ajustes de este libro" ImageSource="nebula_reset_book.png"

@@ -9,6 +9,8 @@ public partial class AppShell : Shell
         InitializeComponent();
 
         Routing.RegisterRoute(nameof(ReaderPage), typeof(ReaderPage));
+        Routing.RegisterRoute(nameof(EpubReaderPage), typeof(EpubReaderPage));
+        Routing.RegisterRoute(nameof(PdfAdaptiveReaderPage), typeof(PdfAdaptiveReaderPage));
         Routing.RegisterRoute(nameof(SettingsPage), typeof(SettingsPage));
 #if ANDROID
         Loaded += async (_, _) =>

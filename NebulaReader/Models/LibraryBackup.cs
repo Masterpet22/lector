@@ -35,6 +35,12 @@ public sealed class BackupBook
     public BookFormat Format { get; set; }
     public int CurrentPage { get; set; } = 1;
     public int TotalPages { get; set; }
+    public string? EpubSpinePath { get; set; }
+    public int EpubTextOffset { get; set; }
+    public double EpubScrollFraction { get; set; }
+    public int PdfTextOffset { get; set; }
+    public double PdfScrollFraction { get; set; }
+    public List<EpubBookmark> EpubBookmarks { get; set; } = [];
     public ReadingStatus Status { get; set; }
     public DateTime AddedAtUtc { get; set; }
     public DateTime? LastReadAtUtc { get; set; }

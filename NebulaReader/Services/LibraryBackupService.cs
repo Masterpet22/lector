@@ -54,6 +54,13 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 Format = book.Format,
                 CurrentPage = book.CurrentPage,
                 TotalPages = book.TotalPages,
+                EpubSpinePath = book.EpubSpinePath,
+                EpubTextOffset = book.EpubTextOffset,
+                EpubScrollFraction = book.EpubScrollFraction,
+                PdfTextOffset = book.PdfTextOffset,
+                PdfScrollFraction = book.PdfScrollFraction,
+                EpubBookmarks = book.Format == BookFormat.Epub
+                    ? (await _database.GetEpubBookmarksAsync(book.Id, ct).ConfigureAwait(false)).ToList() : [],
                 Status = book.Status,
                 AddedAtUtc = book.AddedAtUtc,
                 LastReadAtUtc = book.LastReadAtUtc,
@@ -127,9 +134,14 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 !ids.Add(book.Id) || string.IsNullOrWhiteSpace(book.Title) ||
                 (book.FileName != null && (book.FileName.Length > 255 ||
                     book.FileName.IndexOfAny(['/', '\\', '\0']) >= 0 || string.IsNullOrWhiteSpace(book.FileName))) ||
-                book.Format is not (BookFormat.Cbz or BookFormat.Cbr or BookFormat.Pdf) ||
+                book.Format is not (BookFormat.Cbz or BookFormat.Cbr or BookFormat.Pdf or BookFormat.Epub) ||
                 !Enum.IsDefined(book.Status) || book.CurrentPage < 1 || book.TotalPages < 0 ||
-                (book.TotalPages > 0 && book.CurrentPage > book.TotalPages) || book.BookmarkedPages == null)
+                (book.TotalPages > 0 && book.CurrentPage > book.TotalPages) || book.BookmarkedPages == null ||
+                book.EpubTextOffset < 0 || !double.IsFinite(book.EpubScrollFraction) ||
+                book.EpubScrollFraction is < 0 or > 1 || book.EpubBookmarks == null ||
+                book.PdfTextOffset < 0 || !double.IsFinite(book.PdfScrollFraction) ||
+                book.PdfScrollFraction is < 0 or > 1 ||
+                (book.EpubSpinePath != null && book.EpubSpinePath.Length > 1024))
                 throw new InvalidDataException("El respaldo contiene un documento inválido o duplicado.");
 
             var pages = new HashSet<int>();
@@ -137,9 +149,16 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 if (page < 1 || (book.TotalPages > 0 && page > book.TotalPages) || !pages.Add(page))
                     throw new InvalidDataException($"Marcador inválido en '{book.Title}'.");
 
+            foreach (var mark in book.EpubBookmarks)
+                if (mark.BookId != book.Id || string.IsNullOrWhiteSpace(mark.SpinePath) ||
+                    mark.SpinePath.Length > 1024 || mark.TextOffset < 0 ||
+                    !double.IsFinite(mark.ScrollFraction) || mark.ScrollFraction is < 0 or > 1)
+                    throw new InvalidDataException($"Marcador EPUB inválido en '{book.Title}'.");
+
             if (book.Preferences is { } preferences &&
                 (preferences.BookId != book.Id || !Enum.IsDefined(preferences.LayoutMode) ||
-                 !Enum.IsDefined(preferences.PageFitMode) || !Enum.IsDefined(preferences.VisualFilter)))
+                 !Enum.IsDefined(preferences.PageFitMode) || !Enum.IsDefined(preferences.VisualFilter) ||
+                 !Enum.IsDefined(preferences.TextFontFamily) || preferences.TextFontPercent is < 70 or > 200))
                 throw new InvalidDataException($"Preferencias inválidas en '{book.Title}'.");
         }
     }

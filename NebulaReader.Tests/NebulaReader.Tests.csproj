@@ -20,10 +20,12 @@
     <Compile Include="..\NebulaReader\Services\TagLanguages.cs" Link="Core\TagLanguages.cs" />
     <PackageReference Include="LanguageDetection.Ai" Version="1.1.0" />
     <Compile Include="..\NebulaReader\Models\BookBookmark.cs" Link="Core\BookBookmark.cs" />
+    <Compile Include="..\NebulaReader\Models\EpubBookmark.cs" Link="Core\EpubBookmark.cs" />
     <Compile Include="..\NebulaReader\Models\BookReaderPreferences.cs" Link="Core\BookReaderPreferences.cs" />
     <Compile Include="..\NebulaReader\Models\ReaderLayoutMode.cs" Link="Core\ReaderLayoutMode.cs" />
     <Compile Include="..\NebulaReader\Models\PageFitMode.cs" Link="Core\PageFitMode.cs" />
     <Compile Include="..\NebulaReader\Models\ReaderVisualFilter.cs" Link="Core\ReaderVisualFilter.cs" />
+    <Compile Include="..\NebulaReader\Models\TextFontFamily.cs" Link="Core\TextFontFamily.cs" />
     <Compile Include="..\NebulaReader\Models\LibraryBackup.cs" Link="Core\LibraryBackup.cs" />
     <Compile Include="..\NebulaReader\Models\FolderImportReport.cs" Link="Core\FolderImportReport.cs" />
     <Compile Include="..\NebulaReader\Services\ILibraryBackupService.cs" Link="Core\ILibraryBackupService.cs" />
@@ -35,11 +37,17 @@
     <PackageReference Include="sqlite-net-pcl" Version="1.11.285" />
     <PackageReference Include="SharpCompress" Version="0.50.9" />
     <PackageReference Include="SkiaSharp" Version="4.156.0" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.0">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Fixtures\mixed_and_scanned.pdf" />
+    <EmbeddedResource Include="Fixtures\mixed_reflow_fixed.epub" />
   </ItemGroup>
 
   <ItemGroup>
@@ -59,9 +67,14 @@
     <Compile Include="..\NebulaReader\Services\ResponsiveLayout.cs" Link="Core\ResponsiveLayout.cs" />
     <Compile Include="..\NebulaReader\Services\LibraryTitlePresentation.cs" Link="Core\LibraryTitlePresentation.cs" />
     <Compile Include="..\NebulaReader\Services\LibrarySelectionState.cs" Link="Core\LibrarySelectionState.cs" />
+    <Compile Include="..\NebulaReader\Services\LibraryDragScrollGesture.cs" Link="Core\LibraryDragScrollGesture.cs" />
     <Compile Include="..\NebulaReader\Services\LibrarySyncScope.cs" Link="Core\LibrarySyncScope.cs" />
     <Compile Include="..\NebulaReader\Services\BookMetadataExtractor.cs" Link="Core\BookMetadataExtractor.cs" />
     <Compile Include="..\NebulaReader\Services\CbzBookSource.cs" Link="Core\CbzBookSource.cs" />
+    <Compile Include="..\NebulaReader\Services\EpubBookSource.cs" Link="Core\EpubBookSource.cs" />
+    <Compile Include="..\NebulaReader\Services\ReadingTextStyle.cs" Link="Core\ReadingTextStyle.cs" />
+    <Compile Include="..\NebulaReader\Services\PdfTextExtractor.cs" Link="Core\PdfTextExtractor.cs" />
+    <Compile Include="..\NebulaReader\Services\PdfAdaptiveHtmlBuilder.cs" Link="Core\PdfAdaptiveHtmlBuilder.cs" />
     <Compile Include="..\NebulaReader\Services\ComicCoverDetector.cs" Link="Core\ComicCoverDetector.cs" />
     <Compile Include="..\NebulaReader\Services\CbrBookSource.cs" Link="Core\CbrBookSource.cs" />
     <Compile Include="..\NebulaReader\Services\IPageCacheService.cs" Link="Core\IPageCacheService.cs" />

@@ -1,0 +1,30 @@
+using System.Globalization;
+using NebulaReader.Models;
+
+namespace NebulaReader.Services;
+
+/// <summary>Styles only HTML text and the reader canvas; image and SVG pixels stay unchanged.</summary>
+public static class ReadingTextStyle
+{
+    public static string BuildCss(BookReaderPreferences preferences, bool fixedLayout = false)
+    {
+        var family = preferences.TextFontFamily switch
+        {
+            TextFontFamily.SansSerif => "Arial,Helvetica,sans-serif",
+            TextFontFamily.Monospace => "Consolas,monospace",
+            _ => "Georgia,serif"
+        };
+        var percent = Math.Clamp(preferences.TextFontPercent, 70, 200);
+        var canvas = !fixedLayout && preferences.TextNightMode
+            ? "html{background-color:#121018 !important;}" : "";
+        var text = preferences.TextNightMode
+            ? "body,p,div,span,li,blockquote,h1,h2,h3,h4,h5,h6,td,th{color:#eae5f1 !important;}"
+            : "body{color:#181621;}";
+        if (preferences.TextNightMode && !fixedLayout)
+            text += "body,p,div,span,li,blockquote,h1,h2,h3,h4,h5,h6,td,th{background-color:transparent !important;}";
+        var fontSize = (percent * 1.1 / 100).ToString("0.###", CultureInfo.InvariantCulture);
+        var type = fixedLayout ? "" : $"body{{font-family:{family} !important;font-size:{fontSize}rem !important;}}";
+        // The selectors do not target img, svg or CSS background-image declarations.
+        return canvas + text + type;
+    }
+}

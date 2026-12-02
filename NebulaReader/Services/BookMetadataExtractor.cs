@@ -74,6 +74,7 @@ public static partial class BookMetadataExtractor
                 BookFormat.Cbz => ExtractFromCbzStream(stream),
                 BookFormat.Cbr => ExtractFromCbrStream(stream),
                 BookFormat.Pdf => ExtractFromPdfStream(stream),
+                BookFormat.Epub => ExtractFromEpubStream(stream, fallbackTitle),
                 _ => new BookMetadata(null, Array.Empty<string>(), null)
             };
 
@@ -103,6 +104,12 @@ public static partial class BookMetadataExtractor
         {
             return new BookMetadata(null, Array.Empty<string>(), null);
         }
+    }
+
+    private static BookMetadata ExtractFromEpubStream(Stream stream, string? fallbackTitle)
+    {
+        using var epub = new EpubBookSource(fallbackTitle ?? "Libro", stream);
+        return epub.Metadata;
     }
 
     public static BookMetadata ParseComicInfoXml(Stream xmlStream)

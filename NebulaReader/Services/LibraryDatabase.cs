@@ -122,15 +122,20 @@ public sealed class LibraryDatabase : ILibraryDatabase
         }
 
         book.LastReadAtUtc = progress.UpdatedAtUtc == default ? DateTime.UtcNow : progress.UpdatedAtUtc;
-        book.Status = book.TotalPages > 0 && book.CurrentPage >= book.TotalPages
+        book.Status = (book.Format == BookFormat.Epub ? progress.IsFinished :
+            book.TotalPages > 0 && book.CurrentPage >= book.TotalPages)
             ? ReadingStatus.Completed
             : ReadingStatus.Reading;
 
         // No sobrescribir portadas o metadatos que hayan cambiado durante la lectura.
         await conn.ExecuteAsync(
             "UPDATE Books SET CurrentPage = ?, " +
-            "TotalPages = CASE WHEN ? > 0 THEN ? ELSE TotalPages END, LastReadAtUtc = ?, Status = ? WHERE Id = ?",
-            book.CurrentPage, progress.TotalPages, progress.TotalPages, book.LastReadAtUtc, book.Status, book.Id)
+            "TotalPages = CASE WHEN ? > 0 THEN ? ELSE TotalPages END, LastReadAtUtc = ?, Status = ?, " +
+            "EpubSpinePath = ?, EpubTextOffset = ?, EpubScrollFraction = ?, " +
+            "PdfTextOffset = ?, PdfScrollFraction = ? WHERE Id = ?",
+            book.CurrentPage, progress.TotalPages, progress.TotalPages, book.LastReadAtUtc, book.Status,
+            progress.EpubSpinePath, progress.EpubTextOffset, progress.EpubScrollFraction,
+            progress.PdfTextOffset, progress.PdfScrollFraction, book.Id)
             .ConfigureAwait(false);
     }
 
@@ -169,14 +174,19 @@ public sealed class LibraryDatabase : ILibraryDatabase
         var currentPage = progress.CurrentPage;
         var totalPages = progress.TotalPages > 0 ? progress.TotalPages : book.TotalPages;
         var lastReadAtUtc = progress.UpdatedAtUtc == default ? DateTime.UtcNow : progress.UpdatedAtUtc;
-        var status = totalPages > 0 && currentPage >= totalPages
+        var status = (book.Format == BookFormat.Epub ? progress.IsFinished :
+            totalPages > 0 && currentPage >= totalPages)
             ? ReadingStatus.Completed
             : ReadingStatus.Reading;
 
         db.Execute(
             "UPDATE Books SET CurrentPage = ?, " +
-            "TotalPages = CASE WHEN ? > 0 THEN ? ELSE TotalPages END, LastReadAtUtc = ?, Status = ? WHERE Id = ?",
-            currentPage, progress.TotalPages, progress.TotalPages, lastReadAtUtc, status, book.Id);
+            "TotalPages = CASE WHEN ? > 0 THEN ? ELSE TotalPages END, LastReadAtUtc = ?, Status = ?, " +
+            "EpubSpinePath = ?, EpubTextOffset = ?, EpubScrollFraction = ?, " +
+            "PdfTextOffset = ?, PdfScrollFraction = ? WHERE Id = ?",
+            currentPage, progress.TotalPages, progress.TotalPages, lastReadAtUtc, status,
+            progress.EpubSpinePath, progress.EpubTextOffset, progress.EpubScrollFraction,
+            progress.PdfTextOffset, progress.PdfScrollFraction, book.Id);
     }
 
     public async Task<IReadOnlyList<int>> GetBookmarkedPagesAsync(string bookId, CancellationToken ct = default)
@@ -209,6 +219,22 @@ public sealed class LibraryDatabase : ILibraryDatabase
         {
             await conn.DeleteAsync<BookBookmark>(id).ConfigureAwait(false);
         }
+    }
+
+    public async Task<IReadOnlyList<EpubBookmark>> GetEpubBookmarksAsync(string bookId, CancellationToken ct = default)
+    {
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        return await conn.Table<EpubBookmark>().Where(mark => mark.BookId == bookId)
+            .ToListAsync().ConfigureAwait(false);
+    }
+
+    public async Task SetEpubBookmarkAsync(EpubBookmark bookmark, bool bookmarked, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(bookmark);
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        if (bookmarked) await conn.InsertOrReplaceAsync(bookmark).ConfigureAwait(false);
+        else await conn.DeleteAsync<EpubBookmark>(bookmark.Id).ConfigureAwait(false);
     }
 
     public async Task<BookReaderPreferences?> GetReaderPreferencesAsync(string bookId, CancellationToken ct = default)
@@ -292,6 +318,11 @@ public sealed class LibraryDatabase : ILibraryDatabase
                         DetailedMetadataExtracted = entry.DetailedMetadataExtracted,
                         Format = entry.Format,
                         CurrentPage = entry.CurrentPage,
+                        EpubSpinePath = entry.EpubSpinePath,
+                        EpubTextOffset = entry.EpubTextOffset,
+                        EpubScrollFraction = entry.EpubScrollFraction,
+                        PdfTextOffset = entry.PdfTextOffset,
+                        PdfScrollFraction = entry.PdfScrollFraction,
                         TotalPages = entry.TotalPages,
                         Status = entry.Status,
                         AddedAtUtc = entry.AddedAtUtc == default ? DateTime.UtcNow : entry.AddedAtUtc,
@@ -314,6 +345,11 @@ public sealed class LibraryDatabase : ILibraryDatabase
                         book.CurrentPage = book.TotalPages > 0
                             ? Math.Clamp(entry.CurrentPage, 1, book.TotalPages)
                             : entry.CurrentPage;
+                        book.EpubSpinePath = entry.EpubSpinePath;
+                        book.EpubTextOffset = entry.EpubTextOffset;
+                        book.EpubScrollFraction = entry.EpubScrollFraction;
+                        book.PdfTextOffset = entry.PdfTextOffset;
+                        book.PdfScrollFraction = entry.PdfScrollFraction;
                         book.Status = entry.Status;
                         book.LastReadAtUtc = entry.LastReadAtUtc;
                     }
@@ -350,6 +386,11 @@ public sealed class LibraryDatabase : ILibraryDatabase
                     db.Execute("INSERT OR IGNORE INTO BookBookmarks (Id, BookId, PageNumber) VALUES (?, ?, ?)",
                         BookBookmark.CreateId(book.Id, page), book.Id, page);
 
+                foreach (var mark in entry.EpubBookmarks)
+                    db.Execute("INSERT OR IGNORE INTO EpubBookmarks (Id, BookId, SpinePath, TextOffset, ScrollFraction) " +
+                        "VALUES (?, ?, ?, ?, ?)", EpubBookmark.CreateId(book.Id, mark.SpinePath, mark.TextOffset),
+                        book.Id, mark.SpinePath, mark.TextOffset, mark.ScrollFraction);
+
                 if (entry.Preferences != null && db.Find<BookReaderPreferences>(book.Id) == null)
                     db.Insert(new BookReaderPreferences
                     {
@@ -357,7 +398,10 @@ public sealed class LibraryDatabase : ILibraryDatabase
                         LayoutMode = entry.Preferences.LayoutMode,
                         PageFitMode = entry.Preferences.PageFitMode,
                         RightToLeftManga = entry.Preferences.RightToLeftManga,
-                        VisualFilter = entry.Preferences.VisualFilter
+                        VisualFilter = entry.Preferences.VisualFilter,
+                        TextNightMode = entry.Preferences.TextNightMode,
+                        TextFontPercent = entry.Preferences.TextFontPercent,
+                        TextFontFamily = entry.Preferences.TextFontFamily
                     });
             }
         }).ConfigureAwait(false);
@@ -371,6 +415,7 @@ public sealed class LibraryDatabase : ILibraryDatabase
 
         var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
         await conn.ExecuteAsync("DELETE FROM BookBookmarks WHERE BookId = ?", bookId).ConfigureAwait(false);
+        await conn.ExecuteAsync("DELETE FROM EpubBookmarks WHERE BookId = ?", bookId).ConfigureAwait(false);
         await conn.DeleteAsync<BookReaderPreferences>(bookId).ConfigureAwait(false);
         await conn.DeleteAsync<BookItem>(bookId).ConfigureAwait(false);
     }
@@ -487,8 +532,22 @@ public sealed class LibraryDatabase : ILibraryDatabase
 
             var connection = new SQLiteAsyncConnection(_databasePath, DbFlags);
             await connection.CreateTableAsync<BookItem>().ConfigureAwait(false);
+            var bookColumns = await connection.GetTableInfoAsync("Books").ConfigureAwait(false);
+            if (!bookColumns.Any(c => c.Name == nameof(BookItem.PdfTextOffset)))
+                await connection.ExecuteAsync("ALTER TABLE Books ADD COLUMN PdfTextOffset INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
+            if (!bookColumns.Any(c => c.Name == nameof(BookItem.PdfScrollFraction)))
+                await connection.ExecuteAsync("ALTER TABLE Books ADD COLUMN PdfScrollFraction REAL NOT NULL DEFAULT 0").ConfigureAwait(false);
             await connection.CreateTableAsync<BookBookmark>().ConfigureAwait(false);
+            await connection.CreateTableAsync<EpubBookmark>().ConfigureAwait(false);
             await connection.CreateTableAsync<BookReaderPreferences>().ConfigureAwait(false);
+            // SQLite-net does not add fields to an existing table when its model grows.
+            var preferenceColumns = await connection.GetTableInfoAsync("BookReaderPreferences").ConfigureAwait(false);
+            if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.TextNightMode)))
+                await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN TextNightMode INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
+            if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.TextFontPercent)))
+                await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN TextFontPercent INTEGER NOT NULL DEFAULT 100").ConfigureAwait(false);
+            if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.TextFontFamily)))
+                await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN TextFontFamily INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
             _connection = connection;
             return _connection;
         }

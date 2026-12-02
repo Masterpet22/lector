@@ -57,7 +57,7 @@
             <Border Style="{StaticResource SectionPanel}">
                 <VerticalStackLayout Spacing="10">
                     <Label Text="RESPALDOS" Style="{StaticResource EyebrowLabel}" />
-                    <Label Text="El respaldo guarda nombres de archivo, metadatos, progreso, marcadores y ajustes. No incluye rutas ni archivos CBZ, CBR o PDF. Al importar, los datos se asocian por nombre cuando hay una coincidencia única; los demás documentos se pueden asociar desde Acciones."
+                    <Label Text="El respaldo guarda nombres de archivo, metadatos, progreso, marcadores y ajustes. No incluye rutas ni archivos CBZ, CBR, PDF o EPUB. Al importar, los datos se asocian por nombre cuando hay una coincidencia única; los demás documentos se pueden asociar desde Acciones."
                            TextColor="{StaticResource TextSecondary}" LineBreakMode="WordWrap" />
                     <Button Text="Exportar datos" ImageSource="nebula_export.png" ContentLayout="Left,8"
                             Command="{Binding ExportBackupCommand}" />

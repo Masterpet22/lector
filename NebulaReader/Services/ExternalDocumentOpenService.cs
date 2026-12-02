@@ -50,11 +50,15 @@ public sealed class ExternalDocumentOpenService
                     else
                         await readerVm.CloseReaderCommand.ExecuteAsync(null);
                 }
+                var epubReader = shell.Navigation.NavigationStack.OfType<EpubReaderPage>().LastOrDefault();
+                if (epubReader != null) await epubReader.CloseAsync();
                 if (shell.Navigation.NavigationStack.Count > 1)
                     await shell.Navigation.PopToRootAsync(false);
 
                 var book = await _library.ImportFileAsync(path);
-                await shell.GoToAsync(nameof(ReaderPage), new Dictionary<string, object> { ["Book"] = book });
+                await shell.GoToAsync(book.Format == NebulaReader.Models.BookFormat.Epub
+                    ? nameof(EpubReaderPage) : nameof(ReaderPage),
+                    new Dictionary<string, object> { ["Book"] = book });
 #if WINDOWS
                 if (shell.Window?.Handler?.PlatformView is Microsoft.UI.Xaml.Window nativeWindow)
                     nativeWindow.Activate();

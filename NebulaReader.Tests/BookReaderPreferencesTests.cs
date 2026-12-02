@@ -68,4 +68,56 @@ public class BookReaderPreferencesTests
             File.Delete(path);
         }
     }
+
+    [Fact]
+    public async Task MigratesLegacyPreferencesAndBacksUpPdfTextLocation()
+    {
+        var firstPath = Path.Combine(Path.GetTempPath(), $"nebula_text_prefs_{Guid.NewGuid():N}.db3");
+        var secondPath = Path.Combine(Path.GetTempPath(), $"nebula_text_restore_{Guid.NewGuid():N}.db3");
+        try
+        {
+            using (var legacy = new SQLiteConnection(firstPath))
+            {
+                legacy.CreateTable<BookItem>();
+                legacy.Insert(new BookItem { Id = "pdf-text", Title = "PDF", FilePath = "text.pdf",
+                    Format = BookFormat.Pdf, TotalPages = 5 });
+                legacy.Execute("ALTER TABLE Books DROP COLUMN PdfTextOffset");
+                legacy.Execute("ALTER TABLE Books DROP COLUMN PdfScrollFraction");
+                legacy.Execute("CREATE TABLE BookReaderPreferences (BookId TEXT PRIMARY KEY, " +
+                    "LayoutMode INTEGER, PageFitMode INTEGER, RightToLeftManga INTEGER, VisualFilter INTEGER)");
+                legacy.Execute("INSERT INTO BookReaderPreferences VALUES ('pdf-text', 0, 0, 0, 0)");
+            }
+            var database = new LibraryDatabase(firstPath);
+            var initial = await database.GetReaderPreferencesAsync("pdf-text");
+            Assert.NotNull(initial);
+            Assert.Equal(100, initial.TextFontPercent);
+            initial.TextNightMode = true;
+            initial.TextFontPercent = 140;
+            initial.TextFontFamily = TextFontFamily.SansSerif;
+            await database.SaveReaderPreferencesAsync(initial);
+            await database.UpdateProgressAsync(new ReadingProgress { BookId = "pdf-text", CurrentPage = 3,
+                TotalPages = 5, PdfTextOffset = 77, PdfScrollFraction = .42 });
+
+            using var backup = new MemoryStream();
+            await new LibraryBackupService(database).ExportAsync(backup);
+            backup.Position = 0;
+            var restored = new LibraryDatabase(secondPath);
+            await new LibraryBackupService(restored).ImportAsync(backup);
+            var book = await restored.GetBookByIdAsync("pdf-text");
+            var preferences = await restored.GetReaderPreferencesAsync("pdf-text");
+            Assert.NotNull(book);
+            Assert.NotNull(preferences);
+            Assert.Equal(3, book.CurrentPage);
+            Assert.Equal(77, book.PdfTextOffset);
+            Assert.Equal(.42, book.PdfScrollFraction);
+            Assert.True(preferences.TextNightMode);
+            Assert.Equal(140, preferences.TextFontPercent);
+            Assert.Equal(TextFontFamily.SansSerif, preferences.TextFontFamily);
+        }
+        finally
+        {
+            try { File.Delete(firstPath); } catch (IOException) { }
+            try { File.Delete(secondPath); } catch (IOException) { }
+        }
+    }
 }

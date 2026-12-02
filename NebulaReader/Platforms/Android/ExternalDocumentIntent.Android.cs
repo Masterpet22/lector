@@ -43,6 +43,7 @@ internal static class ExternalDocumentIntent
             displayName ??= (mimeType ?? resolver.GetType(uri)) switch
             {
                 "application/pdf" => "documento.pdf",
+                "application/epub+zip" => "documento.epub",
                 "application/vnd.comicbook+zip" or "application/x-cbz" or "application/zip" => "documento.cbz",
                 "application/vnd.comicbook-rar" or "application/x-cbr" or "application/vnd.rar" or
                     "application/x-rar-compressed" => "documento.cbr",
