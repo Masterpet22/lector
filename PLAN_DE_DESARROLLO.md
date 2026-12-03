@@ -1,1 +1,82 @@
+# Plan de desarrollo · lectura PDF y EPUB
 
+**Estado general:** planificado el 3 de diciembre de 2026. Implementar por fases en Android y Windows, con lectura local sin conexión y sin modificar los documentos originales. Orden recomendado: imágenes del PDF adaptable → OCR → herramientas de texto del PDF normal → navegación → tipografía → interfaz.
+
+## Punto de partida
+
+- El [PDF adaptable](NebulaReader/Views/PdfAdaptiveReaderPage.cs) ya ofrece búsqueda, selección, copia, compartir, comentarios, tema nocturno y tipografía. El [extractor](NebulaReader/Services/PdfTextExtractor.cs) obtiene imágenes y coordenadas, pero impone límites; el [HTML](NebulaReader/Services/PdfAdaptiveHtmlBuilder.cs) coloca cada imagen según el bloque de texto anterior. Hay que verificar imágenes omitidas y posiciones erróneas.
+- El [PDF normal](NebulaReader/Views/ReaderPage.xaml) conserva el diseño y ya tiene zoom, marcadores, miniaturas y barra de páginas. Las herramientas de texto solo están en el modo adaptable.
+- EPUB y PDF adaptable usan cabeceras y barras distintas del visor normal. «Fuente» recorre tres familias sin mostrarlas. La fuente y tamaño se guardan [por libro](NebulaReader/Models/BookReaderPreferences.cs), pero faltan valores tipográficos en los [ajustes generales](NebulaReader/Services/ReaderSettingsService.cs).
+- Para el PDF normal, las funciones de texto previstas son **buscar, seleccionar, copiar, compartir y comentar**. La tipografía de la página original no cambiará porque alteraría su maquetación. El OCR local aportará texto a páginas escaneadas; si no se ejecuta o falla, la página original seguirá visible.
+
+## Fase 1 · Imágenes en el PDF adaptable
+
+**Estado:** pendiente.
+
+- Revisar imágenes incrustadas, máscaras, transparencia, orientación y páginas con varias imágenes. Identificar por qué se omite cada recurso, mantener límites de memoria y extraer una página a la vez.
+- Ordenar texto e imágenes mediante sus coordenadas, considerando columnas, ilustraciones antes/entre/después de párrafos y recursos decorativos. Mantener color, proporción y orden de lectura; evitar imágenes duplicadas. Para gráficos relevantes que no se puedan extraer, evaluar una representación acotada de la región original y conservar siempre el acceso a «Página original».
+- Probar tema nocturno, selección de texto y documentos largos con imágenes. Las páginas sin capa de texto seguirán abriéndose en la vista original hasta que exista un resultado OCR utilizable.
+
+**Criterio de aceptación.** Un PDF con texto e ilustraciones en color muestra las ilustraciones en el lugar correcto en Android y Windows. Una imagen no compatible no oculta el texto ni bloquea la página original; el consumo de memoria permanece acotado al avanzar por muchas páginas.
+
+## Fase 2 · OCR local para páginas escaneadas
+
+**Estado:** pendiente.
+
+- Evaluar y elegir un motor OCR que funcione **sin conexión** en Android desde API 24 y en Windows. Comparar licencia, tamaño de la app y de los modelos, precisión en español e inglés, acentos, tiempos y memoria. Definir cómo se distribuyen los idiomas y una alternativa clara si un modelo no está disponible.
+- Detectar páginas sin capa de texto o con texto insuficiente sin repetir OCR sobre páginas que ya tienen texto válido. Ofrecer «Reconocer texto» para la página actual y, opcionalmente, para el documento con progreso y cancelación. Procesar páginas de una en una fuera del hilo de interfaz y limitar resolución, memoria y trabajo simultáneo.
+- Convertir las palabras y líneas reconocidas en texto ordenado y rectángulos de coordenadas PDF. Corregir orientación de la página y contemplar columnas; conservar la confianza de reconocimiento para evitar resaltados o anclajes engañosos. Integrar el resultado con el PDF adaptable sin duplicar como ilustración la imagen completa de la página escaneada.
+- Guardar los resultados derivados en una caché privada y acotada, identificada por documento, página, idioma y versión del OCR. Invalidarla si cambia el archivo o el modelo. No modificar el PDF original ni incluir la caché reconstruible en el respaldo; los comentarios creados sobre texto OCR sí se respaldan con sus anclajes.
+- Mantener «Página original» como salida inmediata cuando el OCR no encuentre texto, se cancele o falle. Mostrar al usuario el estado y las limitaciones del resultado reconocido.
+
+**Criterio de aceptación.** Sin Internet, una página escaneada en español y otra en inglés producen texto legible y seleccionable en Android y Windows; búsqueda, copia y navegación llegan al mismo pasaje. Los resaltados coinciden con la página original incluso tras giro y zoom. Un documento largo puede cancelarse sin bloquear la interfaz y no se vuelve a reconocer una página cuyo resultado válido esté en caché.
+
+## Fase 3 · Funciones de texto en el PDF normal
+
+**Estado:** pendiente.
+
+- Reutilizar la búsqueda local incremental sobre la capa de texto PDF y los resultados OCR disponibles para mostrar contexto y saltar a coincidencias resaltadas en la página original, con cancelación y límite de resultados. Permitir iniciar OCR de las páginas aún no reconocidas cuando una búsqueda deba abarcar un PDF escaneado.
+- Alinear una capa de texto seleccionable con las coordenadas PDF mientras se ajusta, amplía, desplaza o gira la página. Permitir pulsación y tiradores en Android, ratón y teclado en Windows, sin interferir con los gestos de página cuando no hay selección.
+- Ofrecer Copiar, Compartir texto y Comentar con el fragmento exacto. Reutilizar los comentarios existentes y mostrar sus resaltados en el PDF normal.
+- Si una página carece de capa de texto y de OCR, ofrecer «Reconocer texto» y mantener zoom, marcadores y lectura visual. No aplicar cambios de fuente a la página original.
+
+**Criterio de aceptación.** Se puede buscar, seleccionar varias líneas, copiar, compartir y comentar directamente en un PDF con capa de texto o con OCR completado. Coincidencias y comentarios permanecen alineados tras zoom, giro y desplazamiento. Un PDF escaneado sigue siendo legible antes y después de reconocer su texto.
+
+## Fase 4 · Barra para navegar en PDF adaptable y EPUB
+
+**Estado:** pendiente.
+
+- Adaptar la barra del visor normal al PDF adaptable: rango de 1 al total de páginas, vista previa del número durante el arrastre y salto al soltar. Sincronizar con Anterior/Siguiente, búsqueda, marcadores, comentarios y retorno a «Página original».
+- Añadir al EPUB ajustable navegación por capítulo y avance dentro del capítulo, mostrando título y porcentaje. No presentar capítulos como páginas fijas: su paginación cambia con la tipografía. En EPUB fijo, navegar por las unidades del orden de lectura y conservar el zoom.
+- Evitar recargas por cada movimiento de la barra, cancelar saltos anteriores y guardar el pasaje al cerrar. Considerar pantalla estrecha, orientación horizontal y teclado.
+
+**Criterio de aceptación.** La barra permite llegar al principio, a un punto intermedio y al final; indicador y contenido coinciden. Al reabrir se recupera el pasaje y un documento grande responde durante el arrastre.
+
+## Fase 5 · Lista de fuentes y valores generales
+
+**Estado:** pendiente.
+
+- Hacer que «Fuente» abra una lista accesible con nombre y muestra renderizada en cada familia. Señalar la fuente activa y aplicarla al tocarla. Definir fuentes integradas o equivalencias fiables en Android y Windows, con alternativa visible si alguna falta.
+- Añadir en Configuración fuente y tamaño iniciales para PDF adaptable y EPUB ajustable, con vista previa y restablecimiento. Un libro nuevo hereda esos valores; el cambio dentro de un libro se guarda como excepción. «Restablecer este libro» adopta los valores generales actuales.
+- Mantener el rango de tamaños admitido y conservar la ubicación al cambiar tipografía. El EPUB fijo y el PDF original preservan su diseño.
+- Exportar e importar los nuevos valores generales en el respaldo, aceptando respaldos anteriores sin esos campos y manteniendo las excepciones por libro.
+
+**Criterio de aceptación.** La lista permite comparar fuentes antes de elegir. Un libro nuevo hereda los ajustes generales, una excepción sobrevive al reinicio y al respaldo, y restablecer vuelve a los valores generales sin perder el pasaje.
+
+## Fase 6 · Interfaz coherente e iconos compactos
+
+**Estado:** pendiente.
+
+- Rediseñar PDF adaptable y EPUB con una cabecera compacta, área de lectura prioritaria, navegación y panel de opciones similares al visor PDF/CBR/CBZ. Reutilizar colores, espaciado, tamaños táctiles, pantalla completa y áreas seguras; mantener accesibles las acciones secundarias.
+- Crear iconos SVG del estilo existente para acciones frecuentes donde ahorren espacio: volver, buscar, índice/notas, marcador, noche, tamaño de letra, anterior/siguiente, restablecer y página original. Mantener texto o ayuda contextual cuando un icono pueda resultar ambiguo; «Fuente» debe seguir siendo reconocible.
+- Dar a cada icono nombre accesible, estado y contraste adecuados. Verificar táctil, ratón, teclado, lector de pantalla y orientación horizontal. La barra de selección debe mantener claras Copiar, Compartir texto y Comentar.
+- Compartir componentes visuales entre EPUB y PDF adaptable sin confundir capítulos con páginas ni alterar el EPUB de diseño fijo.
+
+**Criterio de aceptación.** Las vistas se reconocen como parte del mismo lector y dejan más espacio al contenido sin perder funciones. Los paneles no tapan el fragmento seleccionado ni el indicador; todas las acciones son comprensibles y utilizables en Android y Windows.
+
+## Validación y cierre
+
+- Completar cada fase con pruebas de la lógica susceptible de regresión: orden de texto e imágenes, OCR y caché, coordenadas, resaltados, navegación, precedencia de preferencias y compatibilidad de respaldos.
+- Compilar Android y Windows y verificar con EPUB ajustable y fijo; PDF con texto e imágenes en color, columnas, páginas escaneadas en español e inglés y muchas páginas. Comparar el modo adaptable y los resultados OCR con la página original.
+- Revisar zoom, giro, tema nocturno, gestos, ratón/teclado, cambios de fuente, interrupción y reapertura. Confirmar que los documentos originales permanecen intactos.
+- Marcar cada fase como completada solo tras cumplir su criterio de aceptación, anotando aquí las pruebas realizadas y las limitaciones observadas.
