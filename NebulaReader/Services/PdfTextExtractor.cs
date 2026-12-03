@@ -2,11 +2,14 @@ using UglyToad.PdfPig;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.PageSegmenter;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.ReadingOrderDetector;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.WordExtractor;
+using UglyToad.PdfPig.Content;
+using SkiaSharp;
 
 namespace NebulaReader.Services;
 
 public sealed record PdfTextElement(string Text, double Left, double Bottom, double Right, double Top);
-public sealed record PdfImageElement(byte[] Png, double Left, double Bottom, double Right, double Top);
+public sealed record PdfImageElement(byte[] Data, double Left, double Bottom, double Right, double Top,
+    string MimeType = "image/png");
 public sealed record PdfTextPage(int Number, double Width, double Height,
     IReadOnlyList<PdfTextElement> Text, IReadOnlyList<PdfImageElement> Images)
 {
@@ -68,32 +71,110 @@ public sealed class PdfTextExtractor : IDisposable
         var ordered = new UnsupervisedReadingOrderDetector(5,
             UnsupervisedReadingOrderDetector.SpatialReasoningRules.ColumnWise,
             useRenderingOrder: false).Get(blocks);
-        var text = RejoinDropCaps(ordered.Select(block => new PdfTextElement(block.Text,
-            block.BoundingBox.Left, block.BoundingBox.Bottom,
-            block.BoundingBox.Right, block.BoundingBox.Top)).ToArray());
         var images = new List<PdfImageElement>();
         var imageBytes = 0;
         if (includeImages)
         {
             foreach (var image in page.GetImages())
             {
-                if (images.Count >= 6 || imageBytes >= 8_000_000) break;
-                if (image.IsImageMask || (long)image.WidthInSamples * image.HeightInSamples > 8_000_000)
+                if (images.Count >= 16 || imageBytes >= 8_000_000) break;
+                if (image.IsImageMask || image.WidthInSamples <= 0 || image.HeightInSamples <= 0 ||
+                    (long)image.WidthInSamples * image.HeightInSamples > 8_000_000)
                     continue;
                 try
                 {
-                    if (image.TryGetPng(out var png) && png.Length <= 3_000_000 &&
-                        imageBytes + png.Length <= 8_000_000)
-                    {
-                        images.Add(new PdfImageElement(png, image.BoundingBox.Left, image.BoundingBox.Bottom,
-                            image.BoundingBox.Right, image.BoundingBox.Top));
-                        imageBytes += png.Length;
-                    }
+                    if (!TryGetDisplayImage(image, out var data, out var mimeType) ||
+                        data.Length > 3_000_000 || imageBytes + data.Length > 8_000_000) continue;
+                    var bounds = image.BoundingBox;
+                    if (images.Any(existing => Math.Abs(existing.Left - bounds.Left) < 0.5 &&
+                        Math.Abs(existing.Bottom - bounds.Bottom) < 0.5 &&
+                        Math.Abs(existing.Right - bounds.Right) < 0.5 &&
+                        Math.Abs(existing.Top - bounds.Top) < 0.5 &&
+                        existing.Data.AsSpan().SequenceEqual(data))) continue;
+                    images.Add(new PdfImageElement(data, bounds.Left, bounds.Bottom,
+                        bounds.Right, bounds.Top, mimeType));
+                    imageBytes += data.Length;
                 }
                 catch { /* The original page still shows images unsupported by this decoder. */ }
             }
         }
+        var text = RejoinDropCaps(ordered.SelectMany(block =>
+        {
+            var bounds = block.BoundingBox;
+            var whole = new PdfTextElement(block.Text, bounds.Left, bounds.Bottom, bounds.Right, bounds.Top);
+            if (images.Count == 0 || block.TextLines.Count < 2) return [whole];
+            var lines = block.TextLines.Select(line => new PdfTextElement(line.Text,
+                line.BoundingBox.Left, line.BoundingBox.Bottom,
+                line.BoundingBox.Right, line.BoundingBox.Top)).ToArray();
+            var parts = new List<PdfTextElement>();
+            var start = 0;
+            for (var i = 0; i < lines.Length - 1; i++)
+            {
+                var upper = lines[i];
+                var lower = lines[i + 1];
+                if (!images.Any(image => image.Top <= upper.Bottom + 2 &&
+                    image.Bottom >= lower.Top - 2 &&
+                    Math.Min(bounds.Right, image.Right) > Math.Max(bounds.Left, image.Left))) continue;
+                parts.Add(MergeLines(lines, start, i));
+                start = i + 1;
+            }
+            if (start == 0) return [whole];
+            parts.Add(MergeLines(lines, start, lines.Length - 1));
+            return parts;
+        }).ToArray());
         return new PdfTextPage(pageNumber, page.Width, page.Height, text, images);
+    }
+
+    private static PdfTextElement MergeLines(IReadOnlyList<PdfTextElement> lines, int start, int end)
+    {
+        var slice = lines.Skip(start).Take(end - start + 1).ToArray();
+        return new PdfTextElement(string.Join('\n', slice.Select(line => line.Text)),
+            slice.Min(line => line.Left), slice.Min(line => line.Bottom),
+            slice.Max(line => line.Right), slice.Max(line => line.Top));
+    }
+
+    private static bool TryGetDisplayImage(IPdfImage image, out byte[] data, out string mimeType)
+    {
+        data = [];
+        mimeType = "image/png";
+        if (image.TryGetPng(out var png)) data = png;
+        else
+        {
+            // PdfPig deliberately does not transcode JPEG. Its DCT bytes can be shown by WebView.
+            var raw = image.RawBytes;
+            if (raw.Length < 4 || raw[0] != 0xFF || raw[1] != 0xD8 ||
+                raw[^2] != 0xFF || raw[^1] != 0xD9) return false;
+            data = raw.ToArray();
+            mimeType = "image/jpeg";
+        }
+        if (data.Length > 3_000_000 || image.MaskImage is not { } mask) return data.Length <= 3_000_000;
+
+        // A PDF soft mask is stored separately from the picture. Preserve its alpha in the
+        // reflowed copy; the original page remains available if a mask cannot be decoded.
+        byte[] maskData;
+        if (mask.TryGetPng(out var maskPng)) maskData = maskPng;
+        else
+        {
+            var rawMask = mask.RawBytes;
+            if (rawMask.Length > 3_000_000) return false;
+            maskData = rawMask.ToArray();
+        }
+        using var picture = SKBitmap.Decode(data);
+        using var alpha = SKBitmap.Decode(maskData);
+        if (picture == null || alpha == null || picture.Width != alpha.Width ||
+            picture.Height != alpha.Height) return false;
+        for (var y = 0; y < picture.Height; y++)
+        for (var x = 0; x < picture.Width; x++)
+        {
+            var color = picture.GetPixel(x, y);
+            var maskValue = alpha.GetPixel(x, y).Red;
+            picture.SetPixel(x, y, color.WithAlpha((byte)(color.Alpha * maskValue / 255)));
+        }
+        using var encoded = picture.Encode(SKEncodedImageFormat.Png, 100);
+        if (encoded == null) return false;
+        data = encoded.ToArray();
+        mimeType = "image/png";
+        return data.Length <= 3_000_000;
     }
 
     internal static PdfTextElement[] RejoinDropCaps(IReadOnlyList<PdfTextElement> blocks)

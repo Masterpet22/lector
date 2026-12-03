@@ -11,10 +11,12 @@ public static class PdfAdaptiveHtmlBuilder
         var output = new StringBuilder("<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=5'>");
         output.Append("<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'\">");
         output.Append("<style>html{background:#fff;}body{max-width:50rem;margin:auto;padding:1.2rem 1.4rem 4rem;line-height:1.65;overflow-wrap:break-word;}p{margin:0 0 1em;white-space:pre-line;}img{max-width:100%;height:auto;display:block;margin:1em auto;}");
+        output.Append("body.image-only{max-width:none;padding:.5rem .5rem 4rem;}body.image-only img{width:100%;margin:0 auto 1rem;}");
         output.Append("</style><style id='nebula-reader-style'>");
         output.Append(ReadingTextStyle.BuildCss(preferences));
-        output.Append("</style></head><body>");
-        var images = page.Images.Select(image => (Image: image, After: FindPrecedingBlock(page.Text, image))).ToArray();
+        output.Append(page.HasText ? "</style></head><body>" : "</style></head><body class='image-only'>");
+        var images = page.Images.OrderByDescending(image => image.Top).ThenBy(image => image.Left)
+            .Select(image => (Image: image, After: FindInsertionIndex(page.Text, image))).ToArray();
         for (var i = -1; i < page.Text.Count; i++)
         {
             if (i >= 0)
@@ -25,27 +27,55 @@ public static class PdfAdaptiveHtmlBuilder
             }
             foreach (var image in images.Where(item => item.After == i))
             {
-                output.Append("<img alt='Ilustración de la página' src='data:image/png;base64,");
-                output.Append(Convert.ToBase64String(image.Image.Png)).Append("'>");
+                output.Append("<img alt='Ilustración de la página' src='data:");
+                output.Append(image.Image.MimeType).Append(";base64,");
+                output.Append(Convert.ToBase64String(image.Image.Data)).Append("'>");
             }
         }
         output.Append("</body></html>");
         return output.ToString();
     }
 
-    private static int FindPrecedingBlock(IReadOnlyList<PdfTextElement> blocks, PdfImageElement image)
+    internal static int FindInsertionIndex(IReadOnlyList<PdfTextElement> blocks, PdfImageElement image)
     {
-        var selected = -1;
-        var closest = double.MaxValue;
-        for (var i = 0; i < blocks.Count; i++)
+        if (blocks.Count == 0) return -1;
+        var matching = Enumerable.Range(0, blocks.Count).Where(i =>
+            Math.Min(blocks[i].Right, image.Right) - Math.Max(blocks[i].Left, image.Left) > 0).ToArray();
+        if (matching.Length == 0) matching = Enumerable.Range(0, blocks.Count).ToArray();
+        var preceding = -1;
+        var following = blocks.Count;
+        var aboveDistance = double.MaxValue;
+        var belowDistance = double.MaxValue;
+        foreach (var i in matching)
         {
             var block = blocks[i];
-            var horizontalOverlap = Math.Min(block.Right, image.Right) - Math.Max(block.Left, image.Left);
-            if (horizontalOverlap <= 0 || block.Bottom < image.Top) continue;
-            var distance = block.Bottom - image.Top;
+            var above = block.Bottom - image.Top;
+            if (above >= -2 && above < aboveDistance)
+            {
+                aboveDistance = above;
+                preceding = i;
+            }
+            var below = image.Bottom - block.Top;
+            if (below >= -2 && below < belowDistance)
+            {
+                belowDistance = below;
+                following = i;
+            }
+        }
+        if (preceding >= 0 && (following == blocks.Count || preceding < following)) return preceding;
+        if (following < blocks.Count) return following - 1;
+
+        // An illustration may sit beside a paragraph. Keep the paragraph intact and
+        // insert beside its closest block in the established column reading order.
+        var closest = double.MaxValue;
+        var selected = -1;
+        foreach (var i in matching)
+        {
+            var block = blocks[i];
+            var distance = Math.Abs((block.Top + block.Bottom) - (image.Top + image.Bottom));
             if (distance >= closest) continue;
             closest = distance;
-            selected = i;
+            selected = (block.Top + block.Bottom) / 2 >= (image.Top + image.Bottom) / 2 ? i : i - 1;
         }
         return selected;
     }

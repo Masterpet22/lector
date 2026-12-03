@@ -1,23 +1,25 @@
 # Plan de desarrollo · lectura PDF y EPUB
 
-**Estado general:** planificado el 3 de diciembre de 2026. Implementar por fases en Android y Windows, con lectura local sin conexión y sin modificar los documentos originales. Orden recomendado: imágenes del PDF adaptable → OCR → herramientas de texto del PDF normal → navegación → tipografía → interfaz.
+**Estado general:** fase 1 completada el 3 de diciembre de 2026; fases 2 a 6 pendientes. Implementar por fases en Android y Windows, con lectura local sin conexión y sin modificar los documentos originales. Orden recomendado: imágenes del PDF adaptable → OCR → herramientas de texto del PDF normal → navegación → tipografía → interfaz.
 
 ## Punto de partida
 
-- El [PDF adaptable](NebulaReader/Views/PdfAdaptiveReaderPage.cs) ya ofrece búsqueda, selección, copia, compartir, comentarios, tema nocturno y tipografía. El [extractor](NebulaReader/Services/PdfTextExtractor.cs) obtiene imágenes y coordenadas, pero impone límites; el [HTML](NebulaReader/Services/PdfAdaptiveHtmlBuilder.cs) coloca cada imagen según el bloque de texto anterior. Hay que verificar imágenes omitidas y posiciones erróneas.
+- El [PDF adaptable](NebulaReader/Views/PdfAdaptiveReaderPage.cs) ya ofrece búsqueda, selección, copia, compartir, comentarios, tema nocturno y tipografía. El [extractor](NebulaReader/Services/PdfTextExtractor.cs) obtiene imágenes y coordenadas con límites de memoria; el [HTML](NebulaReader/Services/PdfAdaptiveHtmlBuilder.cs) las ordena respecto a los bloques de texto. Las páginas sin texto muestran una representación acotada de la página completa como imagen.
 - El [PDF normal](NebulaReader/Views/ReaderPage.xaml) conserva el diseño y ya tiene zoom, marcadores, miniaturas y barra de páginas. Las herramientas de texto solo están en el modo adaptable.
 - EPUB y PDF adaptable usan cabeceras y barras distintas del visor normal. «Fuente» recorre tres familias sin mostrarlas. La fuente y tamaño se guardan [por libro](NebulaReader/Models/BookReaderPreferences.cs), pero faltan valores tipográficos en los [ajustes generales](NebulaReader/Services/ReaderSettingsService.cs).
 - Para el PDF normal, las funciones de texto previstas son **buscar, seleccionar, copiar, compartir y comentar**. La tipografía de la página original no cambiará porque alteraría su maquetación. El OCR local aportará texto a páginas escaneadas; si no se ejecuta o falla, la página original seguirá visible.
 
 ## Fase 1 · Imágenes en el PDF adaptable
 
-**Estado:** pendiente.
+**Estado:** completada el 3 de diciembre de 2026.
 
 - Revisar imágenes incrustadas, máscaras, transparencia, orientación y páginas con varias imágenes. Identificar por qué se omite cada recurso, mantener límites de memoria y extraer una página a la vez.
 - Ordenar texto e imágenes mediante sus coordenadas, considerando columnas, ilustraciones antes/entre/después de párrafos y recursos decorativos. Mantener color, proporción y orden de lectura; evitar imágenes duplicadas. Para gráficos relevantes que no se puedan extraer, evaluar una representación acotada de la región original y conservar siempre el acceso a «Página original».
-- Probar tema nocturno, selección de texto y documentos largos con imágenes. Las páginas sin capa de texto seguirán abriéndose en la vista original hasta que exista un resultado OCR utilizable.
+- Probar tema nocturno, selección de texto y documentos largos con imágenes. Las páginas sin capa de texto entran también en el modo adaptable y muestran sus imágenes; «Página original» permanece disponible. Solo se vuelve automáticamente a la vista original si no se puede mostrar ninguna imagen.
 
-**Criterio de aceptación.** Un PDF con texto e ilustraciones en color muestra las ilustraciones en el lugar correcto en Android y Windows. Una imagen no compatible no oculta el texto ni bloquea la página original; el consumo de memoria permanece acotado al avanzar por muchas páginas.
+**Criterio de aceptación.** Un PDF con texto e ilustraciones en color muestra las ilustraciones en el lugar correcto en Android y Windows. Un PDF compuesto solo por imágenes también entra en el modo adaptable y muestra la imagen correspondiente a cada página. Una imagen no compatible no oculta el texto ni bloquea la página original; el consumo de memoria permanece acotado al avanzar por muchas páginas.
+
+**Implementación y verificación.** Se admiten JPEG incrustados además de PNG y se conserva la transparencia de máscaras decodificables. El texto se separa por líneas cuando una ilustración queda entre ellas; las imágenes se insertan por coordenadas y columna, sin repetir una misma colocación. En páginas con texto se limitan a 16 imágenes, 8 MB de datos por página, 3 MB por imagen y 8 millones de píxeles por imagen. En páginas sin texto, una representación nativa de toda la página, limitada a 1600 píxeles en su dimensión mayor, conserva las imágenes y su disposición aunque superen los límites del extractor. Los recursos no decodificables se omiten sin perder texto y «Página original» sigue disponible. Las pruebas automatizadas cubren JPEG, color, orden, columnas, duplicados, límites, tema nocturno y página escaneada. La compilación Windows terminó sin advertencias y la variante Android de pruebas se verificó en un teléfono con imagen en color, tema nocturno y navegación hacia una página compuesta solo por imágenes sin salir del modo adaptable. La inspección visual de Windows queda pendiente porque la herramienta de control de la interfaz no pudo iniciarse.
 
 ## Fase 2 · OCR local para páginas escaneadas
 
@@ -27,7 +29,7 @@
 - Detectar páginas sin capa de texto o con texto insuficiente sin repetir OCR sobre páginas que ya tienen texto válido. Ofrecer «Reconocer texto» para la página actual y, opcionalmente, para el documento con progreso y cancelación. Procesar páginas de una en una fuera del hilo de interfaz y limitar resolución, memoria y trabajo simultáneo.
 - Convertir las palabras y líneas reconocidas en texto ordenado y rectángulos de coordenadas PDF. Corregir orientación de la página y contemplar columnas; conservar la confianza de reconocimiento para evitar resaltados o anclajes engañosos. Integrar el resultado con el PDF adaptable sin duplicar como ilustración la imagen completa de la página escaneada.
 - Guardar los resultados derivados en una caché privada y acotada, identificada por documento, página, idioma y versión del OCR. Invalidarla si cambia el archivo o el modelo. No modificar el PDF original ni incluir la caché reconstruible en el respaldo; los comentarios creados sobre texto OCR sí se respaldan con sus anclajes.
-- Mantener «Página original» como salida inmediata cuando el OCR no encuentre texto, se cancele o falle. Mostrar al usuario el estado y las limitaciones del resultado reconocido.
+- Mantener las imágenes visibles en el modo adaptable y «Página original» como salida inmediata cuando el OCR no encuentre texto, se cancele o falle. Mostrar al usuario el estado y las limitaciones del resultado reconocido.
 
 **Criterio de aceptación.** Sin Internet, una página escaneada en español y otra en inglés producen texto legible y seleccionable en Android y Windows; búsqueda, copia y navegación llegan al mismo pasaje. Los resaltados coinciden con la página original incluso tras giro y zoom. Un documento largo puede cancelarse sin bloquear la interfaz y no se vuelve a reconocer una página cuyo resultado válido esté en caché.
 

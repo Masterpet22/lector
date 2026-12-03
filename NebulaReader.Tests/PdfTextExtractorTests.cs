@@ -94,8 +94,9 @@ public sealed class PdfTextExtractorTests
         var scan = extractor.ExtractPage(2);
         Assert.True(mixed.HasText);
         Assert.False(scan.HasText);
+        Assert.NotEmpty(scan.Images);
         Assert.NotEmpty(mixed.Images);
-        using var bitmap = SKBitmap.Decode(mixed.Images[0].Png);
+        using var bitmap = SKBitmap.Decode(mixed.Images[0].Data);
         Assert.NotNull(bitmap);
         var red = bitmap.GetPixel(30, 60);
         Assert.True(red.Red > red.Green && red.Red > red.Blue);
@@ -106,6 +107,109 @@ public sealed class PdfTextExtractorTests
             html.IndexOf("<img", StringComparison.Ordinal));
         Assert.True(html.IndexOf("<img", StringComparison.Ordinal) <
             html.IndexOf("continues below", StringComparison.Ordinal));
+        var imageOnlyHtml = PdfAdaptiveHtmlBuilder.Build(scan,
+            new BookReaderPreferences { TextNightMode = true });
+        Assert.Contains("data:image/png;base64,", imageOnlyHtml);
+        Assert.Contains("<body class='image-only'>", imageOnlyHtml);
+        Assert.DoesNotContain("data-block=", imageOnlyHtml);
+        Assert.Contains("#121018", imageOnlyHtml);
+    }
+
+    [Fact]
+    public void ExtractsJpegIllustrationsAndKeepsThemBetweenParagraphs()
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var page = builder.AddPage(600, 800);
+        page.AddText("BEFORE IMAGE", 12, new PdfPoint(40, 700), font);
+        page.AddText("AFTER IMAGE", 12, new PdfPoint(40, 400), font);
+        using var bitmap = new SKBitmap(40, 40);
+        bitmap.Erase(SKColors.Red);
+        using var jpeg = bitmap.Encode(SKEncodedImageFormat.Jpeg, 80);
+        page.AddJpeg(jpeg.ToArray(), new PdfRectangle(40, 480, 240, 640));
+        using var extractor = PdfTextExtractor.Open(new MemoryStream(builder.Build()));
+
+        var result = extractor.ExtractPage(1);
+        var illustration = Assert.Single(result.Images);
+        Assert.Equal("image/jpeg", illustration.MimeType);
+        using var decoded = SKBitmap.Decode(illustration.Data);
+        Assert.NotNull(decoded);
+        Assert.True(decoded.GetPixel(20, 20).Red > 200);
+        var html = PdfAdaptiveHtmlBuilder.Build(result, new BookReaderPreferences());
+        Assert.Contains("data:image/jpeg;base64,", html);
+        Assert.True(html.IndexOf("BEFORE IMAGE", StringComparison.Ordinal) < html.IndexOf("<img", StringComparison.Ordinal),
+            string.Join(" | ", result.Text.Select(item => $"{item.Text} [{item.Bottom:0},{item.Top:0}]")));
+        Assert.True(html.IndexOf("<img", StringComparison.Ordinal) < html.IndexOf("AFTER IMAGE", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PositionsImagesWithinTheirColumnsAndPreservesImageOrder()
+    {
+        var blocks = new PdfTextElement[]
+        {
+            new("LEFT TOP", 30, 670, 250, 700),
+            new("LEFT BOTTOM", 30, 300, 250, 330),
+            new("RIGHT TOP", 330, 670, 550, 700),
+            new("RIGHT BOTTOM", 330, 300, 550, 330)
+        };
+        var leftImage = new PdfImageElement([1], 40, 420, 240, 610);
+        var rightImage = new PdfImageElement([2], 340, 420, 540, 610);
+        var page = new PdfTextPage(1, 600, 800, blocks, [rightImage, leftImage]);
+
+        var html = PdfAdaptiveHtmlBuilder.Build(page, new BookReaderPreferences());
+        var left = html.IndexOf("AQ==", StringComparison.Ordinal);
+        var right = html.IndexOf("Ag==", StringComparison.Ordinal);
+        Assert.True(html.IndexOf("LEFT TOP", StringComparison.Ordinal) < left);
+        Assert.True(left < html.IndexOf("LEFT BOTTOM", StringComparison.Ordinal));
+        Assert.True(html.IndexOf("RIGHT TOP", StringComparison.Ordinal) < right);
+        Assert.True(right < html.IndexOf("RIGHT BOTTOM", StringComparison.Ordinal));
+        Assert.True(left < right);
+
+        var rightOpening = new PdfImageElement([3], 340, 710, 540, 750);
+        var openingPage = page with { Images = [rightOpening] };
+        var openingHtml = PdfAdaptiveHtmlBuilder.Build(openingPage, new BookReaderPreferences());
+        var opening = openingHtml.IndexOf("Aw==", StringComparison.Ordinal);
+        Assert.True(openingHtml.IndexOf("LEFT BOTTOM", StringComparison.Ordinal) < opening);
+        Assert.True(opening < openingHtml.IndexOf("RIGHT TOP", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void LimitsIllustrationsPerPageWithoutAffectingTextOrLaterPages()
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var first = builder.AddPage(600, 800);
+        first.AddText("FIRST PAGE", 12, new PdfPoint(40, 750), font);
+        using var bitmap = new SKBitmap(8, 8);
+        bitmap.Erase(SKColors.Blue);
+        using var jpeg = bitmap.Encode(SKEncodedImageFormat.Jpeg, 80);
+        for (var i = 0; i < 18; i++)
+            first.AddJpeg(jpeg.ToArray(), new PdfRectangle(20 + i * 25, 500, 38 + i * 25, 518));
+        var second = builder.AddPage(600, 800);
+        second.AddText("SECOND PAGE", 12, new PdfPoint(40, 750), font);
+        using var extractor = PdfTextExtractor.Open(new MemoryStream(builder.Build()));
+
+        var firstPage = extractor.ExtractPage(1);
+        Assert.Equal(16, firstPage.Images.Count);
+        Assert.Contains("FIRST PAGE", string.Join(' ', firstPage.Text.Select(item => item.Text)));
+        Assert.Empty(extractor.ExtractPage(2).Images);
+        Assert.Contains("SECOND PAGE", string.Join(' ', extractor.ExtractPage(2).Text.Select(item => item.Text)));
+    }
+
+    [Fact]
+    public void DiscardsRepeatedPlacementOfTheSameIllustration()
+    {
+        var builder = new PdfDocumentBuilder();
+        var page = builder.AddPage(600, 800);
+        using var bitmap = new SKBitmap(8, 8);
+        bitmap.Erase(SKColors.Green);
+        using var jpeg = bitmap.Encode(SKEncodedImageFormat.Jpeg, 80);
+        var box = new PdfRectangle(50, 400, 150, 500);
+        page.AddJpeg(jpeg.ToArray(), box);
+        page.AddJpeg(jpeg.ToArray(), box);
+        using var extractor = PdfTextExtractor.Open(new MemoryStream(builder.Build()));
+
+        Assert.Single(extractor.ExtractPage(1).Images);
     }
 
     [Fact]

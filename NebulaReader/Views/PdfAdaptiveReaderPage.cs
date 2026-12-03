@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Maui.Dispatching;
 using NebulaReader.Models;
 using NebulaReader.Services;
+using SkiaSharp;
 
 namespace NebulaReader.Views;
 
@@ -22,6 +23,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
     private readonly SemaphoreSlim _saveLock = new(1, 1);
     private IDispatcherTimer? _timer;
     private PdfTextExtractor? _extractor;
+    private PdfBookSource? _imagePageSource;
     private PdfTextPage? _pageData;
     private BookReaderPreferences _preferences = new();
     private BookItem? _book;
@@ -156,6 +158,8 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             _book.PdfTextOffset, _book.PdfScrollFraction) ?? Task.CompletedTask);
         _extractor?.Dispose();
         _extractor = null;
+        _imagePageSource?.Dispose();
+        _imagePageSource = null;
         _loaded = false;
         base.OnDisappearing();
     }
@@ -170,10 +174,33 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         _pageData = await Task.Run(() => _extractor.ExtractPage(pageNumber));
         if (!_pageData.HasText)
         {
-            await PersistStartAsync();
-            await DisplayAlertAsync("Página sin texto", "Esta página no tiene una capa de texto. Se mostrará la página original.", "Entendido");
-            await ReturnToOriginalAsync();
-            return;
+            try
+            {
+                if (_book == null) throw new InvalidOperationException("No se recibió el PDF.");
+                _imagePageSource ??= await PdfBookSource.OpenAsync(_book.FilePath, _book.Title);
+                using var bitmap = await _imagePageSource.GetPageBitmapAsync(pageNumber - 1, 1600);
+                var imageData = await Task.Run(() =>
+                {
+                    using var encoded = bitmap?.Encode(SKEncodedImageFormat.Jpeg, 88);
+                    return encoded?.ToArray();
+                });
+                if (imageData != null)
+                    _pageData = _pageData with { Images =
+                        [new PdfImageElement(imageData, 0, 0, _pageData.Width,
+                            _pageData.Height, "image/jpeg")] };
+            }
+            catch
+            {
+                // Embedded images may still provide a readable page; otherwise use the original.
+            }
+            if (_pageData.Images.Count == 0)
+            {
+                await PersistStartAsync();
+                await DisplayAlertAsync("Página sin contenido adaptable",
+                    "No se pudieron mostrar sus imágenes. Se abrirá la página original.", "Entendido");
+                await ReturnToOriginalAsync();
+                return;
+            }
         }
         _title.Text = _book?.Title ?? "PDF";
         _position.Text = $"Página {pageNumber}/{_extractor.PageCount}";
@@ -359,7 +386,8 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         if (force) await _saveLock.WaitAsync();
         try
         {
-            if (_book == null || _extractor == null || _pageData?.HasText != true) return;
+            if (_book == null || _extractor == null || _pageData is not { } page ||
+                (!page.HasText && page.Images.Count == 0)) return;
             var (offset, fraction) = await ReadPositionAsync();
             if (!force && _lastSavedPage == _pageNumber && _lastSavedOffset == offset &&
                 Math.Abs(_lastSavedFraction - fraction) < .002) return;
