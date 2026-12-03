@@ -17,6 +17,9 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         TextColor = Colors.White, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
     private readonly Label _position = new() { FontSize = 13, TextColor = Colors.White,
         HorizontalTextAlignment = TextAlignment.Center, VerticalOptions = LayoutOptions.Center };
+    private readonly DocumentSearchPanel _searchPanel;
+    private readonly TextSelectionBar _selectionBar;
+    private readonly ReaderNotesPanel _notesPanel;
     private IDispatcherTimer? _progressTimer;
     private readonly SemaphoreSlim _progressLock = new(1, 1);
     private readonly Button _zoomIn = new() { Text = "Zoom +", IsVisible = false };
@@ -37,6 +40,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
     private int _lastSavedOffset = -1;
     private double _lastSavedFraction = -1;
     private int _lastSavedChapter = -1;
+    private DocumentSearchHit? _pendingSearchHit;
 
     public EpubReaderPage(IBookSourceFactory sources, ILibraryDatabase database, IReaderSettingsService settings)
     {
@@ -53,12 +57,19 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
                 !url.Equals("file:///android_asset/", StringComparison.OrdinalIgnoreCase)) e.Cancel = true;
         };
         _web.Navigated += OnNavigated;
+        _searchPanel = new DocumentSearchPanel(SearchDocumentAsync, NavigateToSearchHitAsync,
+            index => _source?.Chapters.ElementAtOrDefault(index)?.Title ?? $"Capítulo {index + 1}");
+        _selectionBar = new TextSelectionBar(_web, this, AddCommentAsync);
+        _notesPanel = new ReaderNotesPanel(_database, this, () => _book?.Id,
+            LoadBookmarksAsync, OpenBookmarkAsync, OpenCommentAsync,
+            note => _source?.Chapters.FirstOrDefault(chapter => chapter.Path == note.SpinePath)?.Title ??
+                "Capítulo no disponible");
 
         var back = new Button { Text = "‹", WidthRequest = 52 };
         back.Clicked += async (_, _) => await Shell.Current.GoToAsync("..");
         var contents = new Button { Text = "Índice" };
         contents.Clicked += OnContentsClicked;
-        var marks = new Button { Text = "Marcadores" };
+        var marks = new Button { Text = "Notas" };
         marks.Clicked += OnBookmarksClicked;
         var addMark = new Button { Text = "☆", WidthRequest = 52 };
         addMark.Clicked += OnAddBookmarkClicked;
@@ -89,12 +100,20 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         _zoomIn.Clicked += async (_, _) => await SetFixedZoomAsync(Math.Min(300, _fixedZoomPercent + 25));
         _zoomOut.Clicked += async (_, _) => await SetFixedZoomAsync(Math.Max(75, _fixedZoomPercent - 25));
         var controls = new HorizontalStackLayout { Spacing = 6, Padding = new Thickness(8, 2) };
-        foreach (var button in new[] { night, _smaller, _larger, _family, reset, _zoomOut, _zoomIn })
+        var search = new Button { Text = "Buscar en el documento" };
+        search.Clicked += (_, _) => _searchPanel.Show();
+        foreach (var button in new[] { search, night, _smaller, _larger, _family, reset, _zoomOut, _zoomIn })
             controls.Children.Add(button);
         var options = new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = controls };
+        var toolbar = new Grid();
+        toolbar.Add(options);
+        toolbar.Add(_selectionBar);
         var root = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto),
-            new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto) } };
-        root.Add(header, 0, 0); root.Add(_web, 0, 1); root.Add(options, 0, 2); root.Add(footer, 0, 3);
+            new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star),
+            new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto) } };
+        root.Add(header, 0, 0); root.Add(_searchPanel, 0, 1); root.Add(_web, 0, 2);
+        root.Add(_notesPanel, 0, 2);
+        root.Add(toolbar, 0, 3); root.Add(footer, 0, 4);
         Content = root;
     }
 
@@ -106,7 +125,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
     protected override async void OnAppearing()
     {
         base.OnAppearing();
-        if (_loaded) { _progressTimer?.Start(); return; }
+        if (_loaded) { _progressTimer?.Start(); _selectionBar.Start(); return; }
         _loaded = true;
         try
         {
@@ -126,6 +145,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
             _progressTimer.Tick += async (_, _) => await PersistPositionAsync();
             await OpenChapterAsync(_chapterIndex, _book.EpubTextOffset, _book.EpubScrollFraction);
             _progressTimer.Start();
+            _selectionBar.Start();
         }
         catch (Exception ex)
         {
@@ -137,6 +157,9 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
     protected override async void OnDisappearing()
     {
         _progressTimer?.Stop();
+        _selectionBar.Stop();
+        _searchPanel.Hide();
+        _notesPanel.Hide();
         await PersistPositionAsync(force: true);
         _source?.Dispose();
         _source = null;
@@ -187,6 +210,41 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         await Task.Delay(150);
         await RestorePositionAsync(_pendingOffset, _pendingFraction, _pendingFragment);
         _ready = true;
+        if (_pendingSearchHit is { } hit && hit.UnitIndex == _chapterIndex)
+        {
+            await TextWebInteraction.HighlightAsync(_web, hit.TextOffset, hit.Length);
+            _pendingSearchHit = null;
+        }
+    }
+
+    private async Task SearchDocumentAsync(string term, IProgress<DocumentSearchProgress> progress,
+        CancellationToken cancellationToken)
+    {
+        if (_book == null) return;
+        var opened = await Task.Run(() => _sources.CreateAsync(_book.FilePath, cancellationToken), cancellationToken);
+        if (opened is not EpubBookSource source)
+        {
+            opened.Dispose();
+            throw new InvalidDataException("El archivo no es un EPUB válido.");
+        }
+        using (source)
+            await DocumentTextSearch.SearchAsync(source.PageCount,
+                (index, token) => { token.ThrowIfCancellationRequested(); return source.ReadChapterText(index); },
+                term, progress, cancellationToken);
+    }
+
+    private async Task NavigateToSearchHitAsync(DocumentSearchHit hit)
+    {
+        if (_source == null || (uint)hit.UnitIndex >= _source.PageCount) return;
+        await PersistPositionAsync(force: true);
+        _pendingSearchHit = hit;
+        await OpenChapterAsync(hit.UnitIndex, hit.TextOffset);
+        await PersistChapterStartAsync(hit.TextOffset);
+        if (_ready && _pendingSearchHit == hit)
+        {
+            await TextWebInteraction.HighlightAsync(_web, hit.TextOffset, hit.Length);
+            _pendingSearchHit = null;
+        }
     }
 
     private async Task ChangeTextStyleAsync(Action<BookReaderPreferences> change)
@@ -342,23 +400,81 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
 
     private async void OnBookmarksClicked(object? sender, EventArgs e)
     {
-        if (_source == null || _book == null) return;
+        await _selectionBar.ClearAsync();
+        await _notesPanel.ShowAsync(false);
+    }
+
+    private async Task<IReadOnlyList<ReaderNoteBookmark>> LoadBookmarksAsync()
+    {
+        if (_source == null || _book == null) return [];
         var marks = (await _database.GetEpubBookmarksAsync(_book.Id)).OrderBy(m =>
             _source.Chapters.ToList().FindIndex(c => c.Path == m.SpinePath)).ThenBy(m => m.TextOffset).ToArray();
-        if (marks.Length == 0) { await DisplayAlertAsync("Marcadores", "No hay marcadores EPUB.", "Cerrar"); return; }
-        var labels = marks.Select((mark, index) =>
+        return marks.Select(mark =>
         {
             var chapter = _source.Chapters.ToList().FindIndex(c => c.Path == mark.SpinePath);
-            return $"{index + 1}. {(_source.Chapters.ElementAtOrDefault(chapter)?.Title ?? "Capítulo")} · {mark.TextOffset}";
+            return new ReaderNoteBookmark(
+                $"{(_source.Chapters.ElementAtOrDefault(chapter)?.Title ?? "Capítulo")} · {mark.TextOffset}",
+                mark.SpinePath, chapter + 1, mark.TextOffset, mark.ScrollFraction);
         }).ToArray();
-        var selected = await DisplayActionSheetAsync("Marcadores", "Cancelar", null, labels);
-        var position = Array.IndexOf(labels, selected);
-        if (position < 0) return;
-        var target = marks[position];
+    }
+
+    private async Task OpenBookmarkAsync(ReaderNoteBookmark target)
+    {
+        if (_source == null) return;
         var chapterIndex = _source.Chapters.ToList().FindIndex(c => c.Path == target.SpinePath);
         if (chapterIndex < 0) return;
         await PersistPositionAsync(force: true);
         await OpenChapterAsync(chapterIndex, target.TextOffset, target.ScrollFraction);
         await PersistChapterStartAsync(target.TextOffset, target.ScrollFraction);
+    }
+
+    private async Task AddCommentAsync(TextWebInteraction.SelectionAnchor anchor)
+    {
+        if (_book == null || _source == null) return;
+        if (anchor.AnchorText.Length > 20000 || anchor.Quote.Length > 20000)
+        {
+            await DisplayAlertAsync("Fragmento extenso", "Selecciona un fragmento más corto para comentarlo.", "Cerrar");
+            return;
+        }
+        var comment = await DisplayPromptAsync("Comentar fragmento", $"«{anchor.Quote[..Math.Min(120, anchor.Quote.Length)]}»",
+            "Guardar", "Cancelar", maxLength: 4000);
+        if (string.IsNullOrWhiteSpace(comment)) return;
+        await _database.SaveFragmentCommentAsync(new FragmentComment
+        {
+            BookId = _book.Id, Format = BookFormat.Epub,
+            SpinePath = _source.Chapters[_chapterIndex].Path, PageNumber = _chapterIndex + 1,
+            TextOffset = anchor.Start, Quote = anchor.Quote, AnchorText = anchor.AnchorText,
+            Prefix = anchor.Prefix, Suffix = anchor.Suffix, Comment = comment.Trim()
+        });
+        await _selectionBar.ClearAsync();
+    }
+
+    private async Task OpenCommentAsync(FragmentComment note)
+    {
+        if (_source == null) return;
+        var chapter = _source.Chapters.ToList().FindIndex(item => item.Path == note.SpinePath);
+        if (chapter < 0)
+        {
+            await DisplayAlertAsync("Cita conservada", $"No se encontró el capítulo original.\n\n«{note.Quote}»", "Cerrar");
+            return;
+        }
+        int? offset;
+        try { offset = FragmentCommentAnchor.Locate(_source.ReadChapterText(chapter), note); }
+        catch { offset = null; }
+        await PersistPositionAsync(force: true);
+        if (offset == null)
+        {
+            await OpenChapterAsync(chapter);
+            await DisplayAlertAsync("Cita conservada", $"El texto del libro cambió y no se pudo ubicar el fragmento.\n\n«{note.Quote}»", "Cerrar");
+            return;
+        }
+        _pendingSearchHit = new DocumentSearchHit(chapter, offset.Value, note.AnchorText.Length, "");
+        await OpenChapterAsync(chapter, offset.Value);
+        await PersistChapterStartAsync(offset.Value);
+        if (_ready && _pendingSearchHit != null)
+        {
+            await TextWebInteraction.HighlightAsync(_web, offset.Value, note.AnchorText.Length);
+            _pendingSearchHit = null;
+        }
     }
 }

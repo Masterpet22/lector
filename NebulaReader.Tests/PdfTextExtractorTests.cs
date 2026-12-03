@@ -11,6 +11,23 @@ namespace NebulaReader.Tests;
 public sealed class PdfTextExtractorTests
 {
     [Fact]
+    public void RejoinsDropCapAfterHeadingWithoutChangingOtherBlocks()
+    {
+        PdfTextElement[] blocks =
+        [
+            new("E", 50, 697, 84, 728),
+            new("1\nDe los Hobbits", 236, 752, 359, 789),
+            new("ste libro trata de los Hobbits", 50, 505, 545, 721),
+            new("Otro párrafo", 50, 68, 545, 472)
+        ];
+        var result = PdfTextExtractor.RejoinDropCaps(blocks);
+        Assert.Equal(3, result.Length);
+        Assert.StartsWith("1\nDe los Hobbits", result[0].Text);
+        Assert.StartsWith("Este libro", result[1].Text);
+        Assert.Equal("Otro párrafo", result[2].Text);
+    }
+
+    [Fact]
     public void ExtractsPageCoordinatesAndColumnReadingOrder()
     {
         var builder = new PdfDocumentBuilder();

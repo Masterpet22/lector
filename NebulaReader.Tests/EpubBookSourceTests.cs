@@ -51,6 +51,17 @@ public class EpubBookSourceTests
     }
 
     [Fact]
+    public void ReadsLegacyNcxWithDtdWithoutLoadingExternalResources()
+    {
+        using var epub = new EpubBookSource("Archivo", CreateBook(legacyNcx: true));
+        Assert.Equal("Entrada NCX", epub.Navigation[0].Title);
+        Assert.Equal("Entrada NCX", epub.Chapters[0].Title);
+        var html = epub.BuildChapterHtml(0);
+        Assert.Contains("Texto\u00a0de prueba — fin", html);
+        Assert.DoesNotContain("&nbsp;", html);
+    }
+
+    [Fact]
     public void PerChapterLayoutOverridesGlobalLayout()
     {
         using var epub = new EpubBookSource("Archivo", CreateBook(globalFixed: true));
@@ -91,7 +102,17 @@ public class EpubBookSourceTests
         Assert.Contains("data:image/png;base64,", html);
     }
 
-    private static MemoryStream CreateBook(bool encrypted = false, bool globalFixed = false)
+    [Fact]
+    public void SearchTextFollowsReadableBodyAndExcludesScript()
+    {
+        using var epub = new EpubBookSource("Archivo", CreateBook());
+        Assert.Equal("Texto de prueba", epub.ReadChapterText(0));
+        Assert.DoesNotContain("bad()", epub.ReadChapterText(0));
+        Assert.Empty(epub.ReadChapterText(1));
+    }
+
+    private static MemoryStream CreateBook(bool encrypted = false, bool globalFixed = false,
+        bool legacyNcx = false)
     {
         var output = new MemoryStream();
         using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
@@ -116,9 +137,22 @@ public class EpubBookSourceTests
                 """;
             if (globalFixed)
                 package = package.Replace("<metadata>", "<metadata><meta property='rendition:layout'>pre-paginated</meta><meta property='rendition:layout' refines='#one'>reflowable</meta>");
+            if (legacyNcx)
+            {
+                package = package.Replace(" properties='nav'", "")
+                    .Replace("</manifest>", "<item id='toc' href='toc.ncx' media-type='application/x-dtbncx+xml'/></manifest>")
+                    .Replace("<spine>", "<spine toc='toc'>");
+                Add("OEBPS/toc.ncx", "<!DOCTYPE ncx PUBLIC '-//NISO//DTD ncx 2005-1//EN' " +
+                    "'http://www.daisy.org/z3986/2005/ncx-2005-1.dtd'>" +
+                    "<ncx><navMap><navPoint><navLabel><text>Entrada NCX</text></navLabel>" +
+                    "<content src='one.xhtml'/></navPoint></navMap></ncx>");
+            }
             Add("OEBPS/content.opf", package);
             Add("OEBPS/nav.xhtml", "<html xmlns:epub='http://www.idpf.org/2007/ops'><body><nav epub:type='toc'><ol><li><a href='one.xhtml'>Inicio</a></li><li><a href='two.xhtml'>Imagen</a></li></ol></nav></body></html>");
-            Add("OEBPS/one.xhtml", "<html><head><style>body{background:url(https://evil.example/x)}</style></head><body onload='bad()'><p>Texto de prueba</p><img src='cover.png'/><img src='https://evil.example/x'/><script>bad()</script></body></html>");
+            var firstChapter = "<html><head><style>body{background:url(https://evil.example/x)}</style></head><body onload='bad()'><p>Texto de prueba</p><img src='cover.png'/><img src='https://evil.example/x'/><script>bad()</script></body></html>";
+            if (legacyNcx) firstChapter = firstChapter.Replace("Texto de prueba", "Texto&nbsp;de prueba &mdash; fin")
+                .Replace("<html>", "<!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.1//EN' 'http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd'><html>");
+            Add("OEBPS/one.xhtml", firstChapter);
             Add("OEBPS/two.xhtml", "<html><head><meta name='viewport' content='width=700,height=1000'/></head><body><img src='cover.png'/></body></html>");
             using var cover = zip.CreateEntry("OEBPS/cover.png").Open();
             cover.Write(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/2ioAAAAASUVORK5CYII="));

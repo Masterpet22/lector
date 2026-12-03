@@ -10,7 +10,7 @@ public static class PdfAdaptiveHtmlBuilder
     {
         var output = new StringBuilder("<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=5'>");
         output.Append("<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'\">");
-        output.Append("<style>html{background:#fff;}body{max-width:50rem;margin:auto;padding:1.2rem 1.4rem 4rem;line-height:1.65;overflow-wrap:break-word;}p{margin:0 0 1em;}img{max-width:100%;height:auto;display:block;margin:1em auto;}");
+        output.Append("<style>html{background:#fff;}body{max-width:50rem;margin:auto;padding:1.2rem 1.4rem 4rem;line-height:1.65;overflow-wrap:break-word;}p{margin:0 0 1em;white-space:pre-line;}img{max-width:100%;height:auto;display:block;margin:1em auto;}");
         output.Append("</style><style id='nebula-reader-style'>");
         output.Append(ReadingTextStyle.BuildCss(preferences));
         output.Append("</style></head><body>");
@@ -20,7 +20,7 @@ public static class PdfAdaptiveHtmlBuilder
             if (i >= 0)
             {
                 output.Append("<p data-block='").Append(i).Append("'>");
-                output.Append(WebUtility.HtmlEncode(page.Text[i].Text).Replace("\n", "<br>"));
+                output.Append(WebUtility.HtmlEncode(page.Text[i].Text));
                 output.Append("</p>");
             }
             foreach (var image in images.Where(item => item.After == i))

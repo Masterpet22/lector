@@ -35,6 +35,20 @@ public sealed class LibraryDatabase : ILibraryDatabase
         _databasePath = databasePath;
     }
 
+    public async Task CloseAsync()
+    {
+        await _initLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_connection is { } connection)
+            {
+                _connection = null;
+                await connection.CloseAsync().ConfigureAwait(false);
+            }
+        }
+        finally { _initLock.Release(); }
+    }
+
     public async Task<IReadOnlyList<BookItem>> GetBooksAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -237,6 +251,47 @@ public sealed class LibraryDatabase : ILibraryDatabase
         else await conn.DeleteAsync<EpubBookmark>(bookmark.Id).ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<FragmentComment>> GetFragmentCommentsAsync(string bookId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bookId);
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        return await conn.Table<FragmentComment>().Where(note => note.BookId == bookId)
+            .ToListAsync().ConfigureAwait(false);
+    }
+
+    public async Task SaveFragmentCommentAsync(FragmentComment comment, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(comment);
+        ArgumentException.ThrowIfNullOrWhiteSpace(comment.BookId);
+        if (string.IsNullOrWhiteSpace(comment.Id) || string.IsNullOrWhiteSpace(comment.Quote) ||
+            string.IsNullOrWhiteSpace(comment.AnchorText) || string.IsNullOrWhiteSpace(comment.Comment) ||
+            comment.TextOffset < 0 || comment.Format is not (BookFormat.Epub or BookFormat.Pdf) ||
+            (comment.Format == BookFormat.Epub && string.IsNullOrWhiteSpace(comment.SpinePath)) ||
+            (comment.Format == BookFormat.Pdf && comment.PageNumber < 1))
+            throw new ArgumentException("El comentario o su anclaje es inválido.", nameof(comment));
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        var book = await GetBookByIdAsync(comment.BookId, ct).ConfigureAwait(false);
+        if (book == null || book.Format != comment.Format)
+            throw new InvalidOperationException("El documento ya no está en la biblioteca.");
+        var existing = await conn.Table<FragmentComment>().Where(note => note.Id == comment.Id)
+            .FirstOrDefaultAsync().ConfigureAwait(false);
+        if (existing != null && existing.BookId != comment.BookId)
+            throw new InvalidOperationException("El comentario pertenece a otro documento.");
+        await conn.InsertOrReplaceAsync(comment).ConfigureAwait(false);
+    }
+
+    public async Task DeleteFragmentCommentAsync(string bookId, string commentId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bookId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(commentId);
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        await conn.ExecuteAsync("DELETE FROM FragmentComments WHERE Id = ? AND BookId = ?", commentId, bookId)
+            .ConfigureAwait(false);
+    }
+
     public async Task<BookReaderPreferences?> GetReaderPreferencesAsync(string bookId, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(bookId);
@@ -391,6 +446,21 @@ public sealed class LibraryDatabase : ILibraryDatabase
                         "VALUES (?, ?, ?, ?, ?)", EpubBookmark.CreateId(book.Id, mark.SpinePath, mark.TextOffset),
                         book.Id, mark.SpinePath, mark.TextOffset, mark.ScrollFraction);
 
+                foreach (var note in entry.FragmentComments)
+                {
+                    if (db.Find<FragmentComment>(note.Id) != null) continue;
+                    db.Insert(new FragmentComment
+                    {
+                        Id = note.Id, BookId = book.Id, Format = note.Format,
+                        SpinePath = note.SpinePath, PageNumber = note.PageNumber,
+                        TextOffset = note.TextOffset, Quote = note.Quote,
+                        AnchorText = note.AnchorText, Prefix = note.Prefix, Suffix = note.Suffix,
+                        Comment = note.Comment, PdfLeft = note.PdfLeft, PdfBottom = note.PdfBottom,
+                        PdfRight = note.PdfRight, PdfTop = note.PdfTop,
+                        CreatedAtUtc = note.CreatedAtUtc, UpdatedAtUtc = note.UpdatedAtUtc
+                    });
+                }
+
                 if (entry.Preferences != null && db.Find<BookReaderPreferences>(book.Id) == null)
                     db.Insert(new BookReaderPreferences
                     {
@@ -416,6 +486,7 @@ public sealed class LibraryDatabase : ILibraryDatabase
         var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
         await conn.ExecuteAsync("DELETE FROM BookBookmarks WHERE BookId = ?", bookId).ConfigureAwait(false);
         await conn.ExecuteAsync("DELETE FROM EpubBookmarks WHERE BookId = ?", bookId).ConfigureAwait(false);
+        await conn.ExecuteAsync("DELETE FROM FragmentComments WHERE BookId = ?", bookId).ConfigureAwait(false);
         await conn.DeleteAsync<BookReaderPreferences>(bookId).ConfigureAwait(false);
         await conn.DeleteAsync<BookItem>(bookId).ConfigureAwait(false);
     }
@@ -539,6 +610,7 @@ public sealed class LibraryDatabase : ILibraryDatabase
                 await connection.ExecuteAsync("ALTER TABLE Books ADD COLUMN PdfScrollFraction REAL NOT NULL DEFAULT 0").ConfigureAwait(false);
             await connection.CreateTableAsync<BookBookmark>().ConfigureAwait(false);
             await connection.CreateTableAsync<EpubBookmark>().ConfigureAwait(false);
+            await connection.CreateTableAsync<FragmentComment>().ConfigureAwait(false);
             await connection.CreateTableAsync<BookReaderPreferences>().ConfigureAwait(false);
             // SQLite-net does not add fields to an existing table when its model grows.
             var preferenceColumns = await connection.GetTableInfoAsync("BookReaderPreferences").ConfigureAwait(false);

@@ -61,6 +61,7 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 PdfScrollFraction = book.PdfScrollFraction,
                 EpubBookmarks = book.Format == BookFormat.Epub
                     ? (await _database.GetEpubBookmarksAsync(book.Id, ct).ConfigureAwait(false)).ToList() : [],
+                FragmentComments = (await _database.GetFragmentCommentsAsync(book.Id, ct).ConfigureAwait(false)).ToList(),
                 Status = book.Status,
                 AddedAtUtc = book.AddedAtUtc,
                 LastReadAtUtc = book.LastReadAtUtc,
@@ -128,6 +129,7 @@ public sealed class LibraryBackupService : ILibraryBackupService
             throw new InvalidDataException("El respaldo contiene ajustes generales inválidos.");
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
+        var allNoteIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var book in backup.Books)
         {
             if (book == null || string.IsNullOrWhiteSpace(book.Id) || book.Id.Length > 128 ||
@@ -141,6 +143,7 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 book.EpubScrollFraction is < 0 or > 1 || book.EpubBookmarks == null ||
                 book.PdfTextOffset < 0 || !double.IsFinite(book.PdfScrollFraction) ||
                 book.PdfScrollFraction is < 0 or > 1 ||
+                book.FragmentComments == null ||
                 (book.EpubSpinePath != null && book.EpubSpinePath.Length > 1024))
                 throw new InvalidDataException("El respaldo contiene un documento inválido o duplicado.");
 
@@ -154,6 +157,27 @@ public sealed class LibraryBackupService : ILibraryBackupService
                     mark.SpinePath.Length > 1024 || mark.TextOffset < 0 ||
                     !double.IsFinite(mark.ScrollFraction) || mark.ScrollFraction is < 0 or > 1)
                     throw new InvalidDataException($"Marcador EPUB inválido en '{book.Title}'.");
+
+            var noteIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var note in book.FragmentComments)
+                if (note == null || string.IsNullOrWhiteSpace(note.Id) || note.Id.Length > 128 ||
+                    !noteIds.Add(note.Id) || !allNoteIds.Add(note.Id) ||
+                    note.BookId != book.Id || note.Format != book.Format ||
+                    note.Format is not (BookFormat.Epub or BookFormat.Pdf) ||
+                    string.IsNullOrWhiteSpace(note.Quote) || note.Quote.Length > 20000 ||
+                    string.IsNullOrWhiteSpace(note.AnchorText) || note.AnchorText.Length > 20000 ||
+                    note.Prefix == null || note.Suffix == null ||
+                    note.Prefix.Length > 128 || note.Suffix.Length > 128 ||
+                    string.IsNullOrWhiteSpace(note.Comment) || note.Comment.Length > 4000 ||
+                    note.TextOffset < 0 ||
+                    (note.Format == BookFormat.Epub && (string.IsNullOrWhiteSpace(note.SpinePath) ||
+                        note.SpinePath.Length > 1024)) ||
+                    (note.Format == BookFormat.Pdf && (note.PageNumber < 1 ||
+                        (book.TotalPages > 0 && note.PageNumber > book.TotalPages) ||
+                        !double.IsFinite(note.PdfLeft) || !double.IsFinite(note.PdfBottom) ||
+                        !double.IsFinite(note.PdfRight) || !double.IsFinite(note.PdfTop) ||
+                        note.PdfRight < note.PdfLeft || note.PdfTop < note.PdfBottom)))
+                    throw new InvalidDataException($"Comentario inválido en '{book.Title}'.");
 
             if (book.Preferences is { } preferences &&
                 (preferences.BookId != book.Id || !Enum.IsDefined(preferences.LayoutMode) ||

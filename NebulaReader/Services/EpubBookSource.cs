@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -265,6 +266,21 @@ public sealed class EpubBookSource : IBookSource
         return html;
     }
 
+    /// <summary>Returns the same body text node order used by the WebView, without loading images or stylesheets.</summary>
+    public string ReadChapterText(int chapterIndex)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if ((uint)chapterIndex >= Chapters.Count) throw new ArgumentOutOfRangeException(nameof(chapterIndex));
+        var document = ReadXml(Chapters[chapterIndex].Path, MaxHtmlBytes);
+        var root = document.Descendants().FirstOrDefault(e => e.Name.LocalName == "body") ?? document.Root;
+        if (root == null) return "";
+        return string.Concat(root.DescendantNodes().OfType<XText>()
+            .Where(node => !node.Ancestors().Any(e => e.Name.LocalName.ToLowerInvariant() is
+                "script" or "style" or "noscript" or "iframe" or "frame" or "object" or "embed" or
+                "form" or "input" or "button" or "video" or "audio" or "source" or "foreignobject" or "base"))
+            .Select(node => node.Value));
+    }
+
     private string SanitizeCss(string css, string basePath, ref int embedded)
     {
         css = Regex.Replace(css, "@import\\s+[^;]+;", "", RegexOptions.IgnoreCase);
@@ -312,9 +328,23 @@ public sealed class EpubBookSource : IBookSource
     private XDocument ReadXml(string path, int maxBytes = 2 * 1024 * 1024)
     {
         using var input = new MemoryStream(ReadBytes(path, maxBytes), writable: false);
-        using var xml = XmlReader.Create(input, new XmlReaderSettings
+        using var textReader = new StreamReader(input, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var text = textReader.ReadToEnd();
+        // XHTML 1.1 declares named HTML entities in an external DTD. Resolve only known
+        // character entities locally; never fetch the DTD or expand custom entities.
+        if (text.Contains('&'))
+            text = Regex.Replace(text, @"&[A-Za-z][A-Za-z0-9]+;", match =>
+            {
+                if (match.Value is "&amp;" or "&lt;" or "&gt;" or "&quot;" or "&apos;")
+                    return match.Value;
+                var decoded = WebUtility.HtmlDecode(match.Value);
+                return decoded == match.Value ? match.Value :
+                    string.Concat(decoded.EnumerateRunes().Select(rune => $"&#x{rune.Value:X};"));
+            }, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+        using var xml = XmlReader.Create(new StringReader(text), new XmlReaderSettings
         {
-            DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null,
+            // EPUB 2 NCX files commonly declare an external DTD. Ignore it without loading it.
+            DtdProcessing = DtdProcessing.Ignore, XmlResolver = null,
             MaxCharactersInDocument = maxBytes * 2L
         });
         return XDocument.Load(xml, LoadOptions.None);
