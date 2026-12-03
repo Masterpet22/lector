@@ -25,6 +25,7 @@ public static class ReadingTextStyle
         var fontSize = (percent * 1.1 / 100).ToString("0.###", CultureInfo.InvariantCulture);
         var type = fixedLayout ? "" : $"body{{font-family:{family} !important;font-size:{fontSize}rem !important;}}";
         // The selectors do not target img, svg or CSS background-image declarations.
-        return canvas + text + type;
+        return canvas + text + type +
+            "body,body *{-webkit-user-select:text !important;user-select:text !important;}";
     }
 }

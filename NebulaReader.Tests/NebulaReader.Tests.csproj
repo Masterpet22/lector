@@ -21,6 +21,8 @@
     <PackageReference Include="LanguageDetection.Ai" Version="1.1.0" />
     <Compile Include="..\NebulaReader\Models\BookBookmark.cs" Link="Core\BookBookmark.cs" />
     <Compile Include="..\NebulaReader\Models\EpubBookmark.cs" Link="Core\EpubBookmark.cs" />
+    <Compile Include="..\NebulaReader\Models\FragmentComment.cs" Link="Core\FragmentComment.cs" />
+    <Compile Include="..\NebulaReader\Services\FragmentCommentAnchor.cs" Link="Core\FragmentCommentAnchor.cs" />
     <Compile Include="..\NebulaReader\Models\BookReaderPreferences.cs" Link="Core\BookReaderPreferences.cs" />
     <Compile Include="..\NebulaReader\Models\ReaderLayoutMode.cs" Link="Core\ReaderLayoutMode.cs" />
     <Compile Include="..\NebulaReader\Models\PageFitMode.cs" Link="Core\PageFitMode.cs" />
@@ -75,6 +77,7 @@
     <Compile Include="..\NebulaReader\Services\ReadingTextStyle.cs" Link="Core\ReadingTextStyle.cs" />
     <Compile Include="..\NebulaReader\Services\PdfTextExtractor.cs" Link="Core\PdfTextExtractor.cs" />
     <Compile Include="..\NebulaReader\Services\PdfAdaptiveHtmlBuilder.cs" Link="Core\PdfAdaptiveHtmlBuilder.cs" />
+    <Compile Include="..\NebulaReader\Services\DocumentTextSearch.cs" Link="Core\DocumentTextSearch.cs" />
     <Compile Include="..\NebulaReader\Services\ComicCoverDetector.cs" Link="Core\ComicCoverDetector.cs" />
     <Compile Include="..\NebulaReader\Services\CbrBookSource.cs" Link="Core\CbrBookSource.cs" />
     <Compile Include="..\NebulaReader\Services\IPageCacheService.cs" Link="Core\IPageCacheService.cs" />

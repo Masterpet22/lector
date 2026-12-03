@@ -68,9 +68,9 @@ public sealed class PdfTextExtractor : IDisposable
         var ordered = new UnsupervisedReadingOrderDetector(5,
             UnsupervisedReadingOrderDetector.SpatialReasoningRules.ColumnWise,
             useRenderingOrder: false).Get(blocks);
-        var text = ordered.Select(block => new PdfTextElement(block.Text,
+        var text = RejoinDropCaps(ordered.Select(block => new PdfTextElement(block.Text,
             block.BoundingBox.Left, block.BoundingBox.Bottom,
-            block.BoundingBox.Right, block.BoundingBox.Top)).ToArray();
+            block.BoundingBox.Right, block.BoundingBox.Top)).ToArray());
         var images = new List<PdfImageElement>();
         var imageBytes = 0;
         if (includeImages)
@@ -94,6 +94,49 @@ public sealed class PdfTextExtractor : IDisposable
             }
         }
         return new PdfTextPage(pageNumber, page.Width, page.Height, text, images);
+    }
+
+    internal static PdfTextElement[] RejoinDropCaps(IReadOnlyList<PdfTextElement> blocks)
+    {
+        var result = blocks.ToArray();
+        var removed = new bool[result.Length];
+        for (var index = 0; index < result.Length; index++)
+        {
+            var initial = result[index];
+            var letter = initial.Text.Trim();
+            if (letter.Length != 1 || !char.IsUpper(letter[0])) continue;
+            var height = initial.Top - initial.Bottom;
+            if (height <= 0) continue;
+
+            var target = -1;
+            var closest = double.MaxValue;
+            for (var candidate = 0; candidate < result.Length; candidate++)
+            {
+                if (candidate == index || removed[candidate]) continue;
+                var body = result[candidate];
+                var bodyText = body.Text.TrimStart();
+                if (bodyText.Length == 0 || !char.IsLower(bodyText[0]) ||
+                    Math.Abs(body.Left - initial.Left) > Math.Max(8, height * 0.5) ||
+                    body.Right <= initial.Right || body.Bottom >= initial.Bottom ||
+                    initial.Top < body.Top || initial.Top - body.Top > height * 0.6 ||
+                    body.Top - initial.Bottom > height * 1.2)
+                    continue;
+                var distance = Math.Abs(body.Top - initial.Top) + Math.Abs(body.Left - initial.Left);
+                if (distance >= closest) continue;
+                closest = distance;
+                target = candidate;
+            }
+            if (target < 0) continue;
+            var paragraph = result[target];
+            result[target] = paragraph with
+            {
+                Text = letter + paragraph.Text.TrimStart(),
+                Left = Math.Min(initial.Left, paragraph.Left),
+                Top = Math.Max(initial.Top, paragraph.Top)
+            };
+            removed[index] = true;
+        }
+        return result.Where((_, index) => !removed[index]).ToArray();
     }
 
     public void Dispose()

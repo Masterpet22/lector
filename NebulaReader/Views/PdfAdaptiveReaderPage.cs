@@ -16,6 +16,9 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         TextColor = Colors.White, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
     private readonly Label _position = new() { FontSize = 13, TextColor = Colors.White,
         HorizontalTextAlignment = TextAlignment.Center, VerticalOptions = LayoutOptions.Center };
+    private readonly DocumentSearchPanel _searchPanel;
+    private readonly TextSelectionBar _selectionBar;
+    private readonly ReaderNotesPanel _notesPanel;
     private readonly SemaphoreSlim _saveLock = new(1, 1);
     private IDispatcherTimer? _timer;
     private PdfTextExtractor? _extractor;
@@ -30,6 +33,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
     private int _lastSavedPage = -1;
     private int _lastSavedOffset = -1;
     private double _lastSavedFraction = -1;
+    private DocumentSearchHit? _pendingSearchHit;
 
     public PdfAdaptiveReaderPage(ILibraryDatabase database, IReaderSettingsService settings)
     {
@@ -45,12 +49,25 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
                 !url.Equals("file:///android_asset/", StringComparison.OrdinalIgnoreCase)) e.Cancel = true;
         };
         _web.Navigated += OnNavigated;
+        _searchPanel = new DocumentSearchPanel(SearchDocumentAsync, NavigateToSearchHitAsync,
+            index => $"Página {index + 1}");
+        _selectionBar = new TextSelectionBar(_web, this, AddCommentAsync);
+        _notesPanel = new ReaderNotesPanel(_database, this, () => _book?.Id,
+            LoadBookmarksAsync, OpenBookmarkAsync, OpenCommentAsync,
+            note => $"Página {note.PageNumber}");
 
         var original = new Button { Text = "Página original" };
         original.Clicked += async (_, _) => await ReturnToOriginalAsync();
+        var notes = new Button { Text = "Notas" };
+        notes.Clicked += async (_, _) =>
+        {
+            await _selectionBar.ClearAsync();
+            await _notesPanel.ShowAsync(true);
+        };
         var header = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star),
-            new ColumnDefinition(GridLength.Auto) }, Padding = new Thickness(8, 6), ColumnSpacing = 6 };
-        header.Add(_title, 0, 0); header.Add(original, 1, 0);
+            new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto) },
+            Padding = new Thickness(8, 6), ColumnSpacing = 6 };
+        header.Add(_title, 0, 0); header.Add(notes, 1, 0); header.Add(original, 2, 0);
 
         var night = new Button { Text = "Noche" };
         night.Clicked += async (_, _) => await ChangeStyleAsync(p => p.TextNightMode = !p.TextNightMode);
@@ -65,8 +82,13 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         reset.Clicked += async (_, _) => await ChangeStyleAsync(p =>
         { p.TextNightMode = false; p.TextFontPercent = 100; p.TextFontFamily = TextFontFamily.Serif; });
         var controls = new HorizontalStackLayout { Spacing = 6, Padding = new Thickness(8, 2) };
-        foreach (var button in new[] { night, smaller, larger, family, reset }) controls.Children.Add(button);
+        var search = new Button { Text = "Buscar en el documento" };
+        search.Clicked += (_, _) => _searchPanel.Show();
+        foreach (var button in new[] { search, night, smaller, larger, family, reset }) controls.Children.Add(button);
         var options = new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = controls };
+        var toolbar = new Grid();
+        toolbar.Add(options);
+        toolbar.Add(_selectionBar);
 
         var previous = new Button { Text = "‹ Anterior" };
         previous.Clicked += async (_, _) => await ChangePageAsync(-1);
@@ -77,8 +99,11 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             Padding = new Thickness(8, 6), ColumnSpacing = 8 };
         footer.Add(previous, 0, 0); footer.Add(_position, 1, 0); footer.Add(next, 2, 0);
         var root = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto),
-            new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto) } };
-        root.Add(header, 0, 0); root.Add(_web, 0, 1); root.Add(options, 0, 2); root.Add(footer, 0, 3);
+            new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star),
+            new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto) } };
+        root.Add(header, 0, 0); root.Add(_searchPanel, 0, 1); root.Add(_web, 0, 2);
+        root.Add(_notesPanel, 0, 2);
+        root.Add(toolbar, 0, 3); root.Add(footer, 0, 4);
         Content = root;
     }
 
@@ -91,7 +116,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
     protected override async void OnAppearing()
     {
         base.OnAppearing();
-        if (_loaded) { _timer?.Start(); return; }
+        if (_loaded) { _timer?.Start(); _selectionBar.Start(); return; }
         _loaded = true;
         try
         {
@@ -111,6 +136,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
                 _pageNumber == _book.CurrentPage ? _book.PdfTextOffset : 0,
                 _pageNumber == _book.CurrentPage ? _book.PdfScrollFraction : 0);
             _timer.Start();
+            _selectionBar.Start();
         }
         catch (Exception ex)
         {
@@ -122,6 +148,9 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
     protected override async void OnDisappearing()
     {
         _timer?.Stop();
+        _selectionBar.Stop();
+        _searchPanel.Hide();
+        _notesPanel.Hide();
         await PersistPositionAsync(force: true);
         if (_book != null) await (FindOriginalReader()?.GoToPdfPageAsync(_pageNumber,
             _book.PdfTextOffset, _book.PdfScrollFraction) ?? Task.CompletedTask);
@@ -167,6 +196,34 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         await Task.Delay(150);
         await RestorePositionAsync(_pendingOffset, _pendingFraction);
         _ready = true;
+        if (_pendingSearchHit is { } hit && hit.UnitIndex + 1 == _pageNumber)
+        {
+            await TextWebInteraction.HighlightAsync(_web, hit.TextOffset, hit.Length);
+            _pendingSearchHit = null;
+        }
+    }
+
+    private async Task SearchDocumentAsync(string term, IProgress<DocumentSearchProgress> progress,
+        CancellationToken cancellationToken)
+    {
+        if (_book == null) return;
+        using var source = await Task.Run(() => PdfTextExtractor.OpenAsync(_book.FilePath, cancellationToken),
+            cancellationToken);
+        await DocumentTextSearch.SearchAsync(source.PageCount,
+            (index, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                return string.Concat(source.ExtractPage(index + 1, includeImages: false).Text.Select(block => block.Text));
+            }, term, progress, cancellationToken);
+    }
+
+    private async Task NavigateToSearchHitAsync(DocumentSearchHit hit)
+    {
+        if (_extractor == null || hit.UnitIndex < 0 || hit.UnitIndex >= _extractor.PageCount) return;
+        await PersistPositionAsync(force: true);
+        _pendingSearchHit = hit;
+        await OpenPageAsync(hit.UnitIndex + 1, hit.TextOffset);
+        await PersistStartAsync(hit.TextOffset);
     }
 
     private async Task ChangePageAsync(int step)
@@ -175,6 +232,79 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         await PersistPositionAsync(force: true);
         await OpenPageAsync(_pageNumber + step);
         await PersistStartAsync();
+    }
+
+    private async Task<IReadOnlyList<ReaderNoteBookmark>> LoadBookmarksAsync()
+    {
+        if (_book == null) return [];
+        return (await _database.GetBookmarkedPagesAsync(_book.Id))
+            .Select(page => new ReaderNoteBookmark($"Página {page}", null, page, 0, 0)).ToArray();
+    }
+
+    private async Task OpenBookmarkAsync(ReaderNoteBookmark bookmark)
+    {
+        await PersistPositionAsync(force: true);
+        await OpenPageAsync(bookmark.PageNumber);
+        await PersistStartAsync();
+    }
+
+    private async Task AddCommentAsync(TextWebInteraction.SelectionAnchor anchor)
+    {
+        if (_book == null || _pageData == null) return;
+        if (anchor.AnchorText.Length > 20000 || anchor.Quote.Length > 20000)
+        {
+            await DisplayAlertAsync("Fragmento extenso", "Selecciona un fragmento más corto para comentarlo.", "Cerrar");
+            return;
+        }
+        var comment = await DisplayPromptAsync("Comentar fragmento", $"«{anchor.Quote[..Math.Min(120, anchor.Quote.Length)]}»",
+            "Guardar", "Cancelar", maxLength: 4000);
+        if (string.IsNullOrWhiteSpace(comment)) return;
+        var first = -1;
+        var last = -1;
+        var sum = 0;
+        for (var index = 0; index < _pageData.Text.Count; index++)
+        {
+            var end = sum + _pageData.Text[index].Text.Length;
+            if (first < 0 && anchor.Start < end) first = index;
+            if (anchor.Start + anchor.Length <= end) { last = index; break; }
+            sum = end;
+        }
+        if (first < 0) return;
+        if (last < 0) last = _pageData.Text.Count - 1;
+        var blocks = _pageData.Text.Skip(first).Take(last - first + 1).ToArray();
+        await _database.SaveFragmentCommentAsync(new FragmentComment
+        {
+            BookId = _book.Id, Format = BookFormat.Pdf, PageNumber = _pageNumber,
+            TextOffset = anchor.Start, Quote = anchor.Quote, AnchorText = anchor.AnchorText,
+            Prefix = anchor.Prefix, Suffix = anchor.Suffix, Comment = comment.Trim(),
+            PdfLeft = blocks.Min(block => block.Left), PdfBottom = blocks.Min(block => block.Bottom),
+            PdfRight = blocks.Max(block => block.Right), PdfTop = blocks.Max(block => block.Top)
+        });
+        await _selectionBar.ClearAsync();
+    }
+
+    private async Task OpenCommentAsync(FragmentComment note)
+    {
+        if (_extractor == null || note.PageNumber < 1 || note.PageNumber > _extractor.PageCount) return;
+        int? offset;
+        try
+        {
+            var page = note.PageNumber == _pageNumber && _pageData != null ? _pageData :
+                await Task.Run(() => _extractor.ExtractPage(note.PageNumber, includeImages: false));
+            var text = string.Concat(page.Text.Select(block => block.Text));
+            offset = FragmentCommentAnchor.Locate(text, note);
+        }
+        catch { offset = null; }
+        await PersistPositionAsync(force: true);
+        if (offset == null)
+        {
+            await OpenPageAsync(note.PageNumber);
+            await DisplayAlertAsync("Cita conservada", $"El texto del PDF cambió y no se pudo ubicar el fragmento.\n\n«{note.Quote}»", "Cerrar");
+            return;
+        }
+        _pendingSearchHit = new DocumentSearchHit(note.PageNumber - 1, offset.Value, note.AnchorText.Length, "");
+        await OpenPageAsync(note.PageNumber, offset.Value);
+        await PersistStartAsync(offset.Value);
     }
 
     private async Task ChangeStyleAsync(Action<BookReaderPreferences> change)

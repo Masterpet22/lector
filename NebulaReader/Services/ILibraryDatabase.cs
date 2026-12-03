@@ -18,6 +18,9 @@ public interface ILibraryDatabase
     Task SetBookmarkAsync(string bookId, int pageNumber, bool bookmarked, CancellationToken ct = default);
     Task<IReadOnlyList<EpubBookmark>> GetEpubBookmarksAsync(string bookId, CancellationToken ct = default);
     Task SetEpubBookmarkAsync(EpubBookmark bookmark, bool bookmarked, CancellationToken ct = default);
+    Task<IReadOnlyList<FragmentComment>> GetFragmentCommentsAsync(string bookId, CancellationToken ct = default);
+    Task SaveFragmentCommentAsync(FragmentComment comment, CancellationToken ct = default);
+    Task DeleteFragmentCommentAsync(string bookId, string commentId, CancellationToken ct = default);
     Task<BookReaderPreferences?> GetReaderPreferencesAsync(string bookId, CancellationToken ct = default);
     Task SaveReaderPreferencesAsync(BookReaderPreferences preferences, CancellationToken ct = default);
     Task DeleteReaderPreferencesAsync(string bookId, CancellationToken ct = default);
