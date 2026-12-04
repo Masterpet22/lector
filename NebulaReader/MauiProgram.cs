@@ -76,6 +76,7 @@ public static class MauiProgram
         builder.Services.AddTransient<ReaderPage>();
         builder.Services.AddTransient<EpubReaderPage>();
         builder.Services.AddTransient<PdfAdaptiveReaderPage>();
+        builder.Services.AddSingleton<PdfOcrService>();
         builder.Services.AddTransient<SettingsPage>();
 
 #if DEBUG

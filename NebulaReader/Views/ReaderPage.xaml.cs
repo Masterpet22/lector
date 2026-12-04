@@ -72,6 +72,11 @@ public partial class ReaderPage : ContentPage
     private float _lastCurrentPageFittedHeight;
     private float _lastPrevPageFittedHeight;
     private SKRect _activeContentBounds;
+    private PdfOcrResult? _ocrHighlight;
+    private int _ocrHighlightOffset;
+    private int _ocrHighlightLength;
+    private double _ocrHighlightPageWidth;
+    private double _ocrHighlightPageHeight;
 
 #if ANDROID
     private readonly SKGLView _readerSurfaceView = new();
@@ -157,7 +162,8 @@ public partial class ReaderPage : ContentPage
         await Shell.Current.GoToAsync(nameof(PdfAdaptiveReaderPage), new Dictionary<string, object>
         {
             ["Book"] = book,
-            ["Page"] = ViewModel.CurrentPageIndex + 1
+            ["Page"] = ViewModel.CurrentPageIndex + 1,
+            ["OriginalReader"] = this
         });
     }
 
@@ -169,6 +175,39 @@ public partial class ReaderPage : ContentPage
             ViewModel.CurrentBook.PdfTextOffset = Math.Max(0, textOffset);
             ViewModel.CurrentBook.PdfScrollFraction = Math.Clamp(scrollFraction, 0, 1);
         }
+    }
+
+    public void ShowOcrHighlight(PdfOcrResult result, int offset, int length,
+        double pageWidth, double pageHeight)
+    {
+        _ocrHighlight = result;
+        _ocrHighlightOffset = offset;
+        _ocrHighlightLength = length;
+        _ocrHighlightPageWidth = pageWidth;
+        _ocrHighlightPageHeight = pageHeight;
+        InvalidateCanvasSurface();
+    }
+
+    private void DrawOcrHighlight(SKCanvas canvas, int pageIndex, SKRect destination)
+    {
+        if (_ocrHighlight?.PageNumber != pageIndex + 1 || _ocrHighlightPageWidth <= 0 ||
+            _ocrHighlightPageHeight <= 0) return;
+        var box = PdfOcrPageComposer.BoundsForRange(_ocrHighlight,
+            _ocrHighlightOffset, _ocrHighlightLength);
+        if (box == null) return;
+        var left = destination.Left + (float)(box.Value.Left / _ocrHighlightPageWidth * destination.Width);
+        var right = destination.Left + (float)(box.Value.Right / _ocrHighlightPageWidth * destination.Width);
+        var top = destination.Top + (float)((_ocrHighlightPageHeight - box.Value.Top) /
+            _ocrHighlightPageHeight * destination.Height);
+        var bottom = destination.Top + (float)((_ocrHighlightPageHeight - box.Value.Bottom) /
+            _ocrHighlightPageHeight * destination.Height);
+        using var fill = new SKPaint { Color = new SKColor(255, 212, 67, 88),
+            Style = SKPaintStyle.Fill };
+        using var border = new SKPaint { Color = new SKColor(255, 198, 40, 220),
+            Style = SKPaintStyle.Stroke, StrokeWidth = 2, IsAntialias = true };
+        var rectangle = new SKRect(left, top, right, bottom);
+        canvas.DrawRect(rectangle, fill);
+        canvas.DrawRect(rectangle, border);
     }
 
     private void ConfigureSurfaceView()
@@ -555,6 +594,7 @@ public partial class ReaderPage : ContentPage
             var dest = CalculateFittedRect(bitmap.Width, bitmap.Height, 0, 0, canvasWidth, canvasHeight, vm.PageFitMode);
             _activeContentBounds = dest;
             DrawSurfaceBitmapOrImage(canvas, image, bitmap, dest, paint);
+            DrawOcrHighlight(canvas, pageIndex, dest);
         }))
         {
             var fallbackRect = CalculateFittedRect(1000f, 1000f * vm.GetExpectedAspectRatio(pageIndex), 0, 0, canvasWidth, canvasHeight, vm.PageFitMode);
@@ -606,6 +646,7 @@ public partial class ReaderPage : ContentPage
         {
             result = CalculateSpreadHalfRect(bitmap.Width, bitmap.Height, slotX, slotWidth, canvasHeight, vm.PageFitMode, alignRightToSpine);
             DrawSurfaceBitmapOrImage(canvas, image, bitmap, result, paint);
+            DrawOcrHighlight(canvas, pageIndex, result);
         }))
         {
             result = CalculateSpreadHalfRect(1000f, 1000f * vm.GetExpectedAspectRatio(pageIndex), slotX, slotWidth, canvasHeight, vm.PageFitMode, alignRightToSpine);
@@ -722,6 +763,8 @@ public partial class ReaderPage : ContentPage
                         bitmap,
                         new SKRect(x, currentY, x + currentSlotWidth, currentY + currentSlotHeight),
                         paint);
+                    DrawOcrHighlight(canvas, pageIdx,
+                        new SKRect(x, currentY, x + currentSlotWidth, currentY + currentSlotHeight));
                 });
 
                 if (!drew)

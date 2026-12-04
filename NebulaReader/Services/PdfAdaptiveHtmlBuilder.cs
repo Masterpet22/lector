@@ -39,6 +39,11 @@ public static class PdfAdaptiveHtmlBuilder
     internal static int FindInsertionIndex(IReadOnlyList<PdfTextElement> blocks, PdfImageElement image)
     {
         if (blocks.Count == 0) return -1;
+        // A cover retained alongside a few OCR lines should precede its transcript.
+        if (blocks.Count <= 8 && blocks.Sum(block => block.Text.Count(char.IsLetterOrDigit)) < 100 &&
+            image.Left <= 1 && image.Bottom <= 1 &&
+            image.Right > blocks.Max(block => block.Right) &&
+            image.Top > blocks.Max(block => block.Top)) return -1;
         var matching = Enumerable.Range(0, blocks.Count).Where(i =>
             Math.Min(blocks[i].Right, image.Right) - Math.Max(blocks[i].Left, image.Left) > 0).ToArray();
         if (matching.Length == 0) matching = Enumerable.Range(0, blocks.Count).ToArray();

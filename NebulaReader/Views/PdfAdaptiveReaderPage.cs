@@ -12,6 +12,8 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
 {
     private readonly ILibraryDatabase _database;
     private readonly IReaderSettingsService _settings;
+    private readonly PdfOcrService _ocr;
+    private readonly PdfOcrCache _ocrCache = new(Path.Combine(FileSystem.CacheDirectory, "pdf_ocr"));
     private readonly WebView _web = new();
     private readonly Label _title = new() { FontSize = 16, FontAttributes = FontAttributes.Bold,
         TextColor = Colors.White, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
@@ -21,12 +23,22 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
     private readonly TextSelectionBar _selectionBar;
     private readonly ReaderNotesPanel _notesPanel;
     private readonly SemaphoreSlim _saveLock = new(1, 1);
+    private readonly Button _recognizeCurrent = new() { Text = "Reconocer texto" };
+    private readonly Button _recognizeDocument = new() { Text = "OCR documento" };
+    private readonly Button _cancelRecognition = new() { Text = "Cancelar OCR", IsVisible = false };
+    private readonly Label _ocrStatus = new() { TextColor = Colors.White, FontSize = 12,
+        VerticalOptions = LayoutOptions.Center, IsVisible = false };
     private IDispatcherTimer? _timer;
     private PdfTextExtractor? _extractor;
     private PdfBookSource? _imagePageSource;
     private PdfTextPage? _pageData;
+    private PdfOcrResult? _ocrResult;
+    private CancellationTokenSource? _ocrCancellation;
+    private string? _documentHash;
+    private string _ocrLanguage = "auto";
     private BookReaderPreferences _preferences = new();
     private BookItem? _book;
+    private ReaderPage? _originalReader;
     private int _pageNumber;
     private int _pendingOffset;
     private double _pendingFraction;
@@ -36,11 +48,16 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
     private int _lastSavedOffset = -1;
     private double _lastSavedFraction = -1;
     private DocumentSearchHit? _pendingSearchHit;
+    private DocumentSearchHit? _activeSearchHit;
+    private Task _searchNavigation = Task.CompletedTask;
+    private bool _returningToOriginal;
 
-    public PdfAdaptiveReaderPage(ILibraryDatabase database, IReaderSettingsService settings)
+    public PdfAdaptiveReaderPage(ILibraryDatabase database, IReaderSettingsService settings,
+        PdfOcrService ocr)
     {
         _database = database;
         _settings = settings;
+        _ocr = ocr;
         Title = "Texto PDF";
         BackgroundColor = Color.FromArgb("#08070E");
         Shell.SetNavBarIsVisible(this, false);
@@ -66,10 +83,13 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             await _selectionBar.ClearAsync();
             await _notesPanel.ShowAsync(true);
         };
-        var header = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star),
+        var header = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto),
+                new RowDefinition(GridLength.Auto) },
+            ColumnDefinitions = { new ColumnDefinition(GridLength.Star),
             new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto) },
             Padding = new Thickness(8, 6), ColumnSpacing = 6 };
         header.Add(_title, 0, 0); header.Add(notes, 1, 0); header.Add(original, 2, 0);
+        header.Add(_ocrStatus, 0, 1); Grid.SetColumnSpan(_ocrStatus, 3);
 
         var night = new Button { Text = "Noche" };
         night.Clicked += async (_, _) => await ChangeStyleAsync(p => p.TextNightMode = !p.TextNightMode);
@@ -86,7 +106,11 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         var controls = new HorizontalStackLayout { Spacing = 6, Padding = new Thickness(8, 2) };
         var search = new Button { Text = "Buscar en el documento" };
         search.Clicked += (_, _) => _searchPanel.Show();
-        foreach (var button in new[] { search, night, smaller, larger, family, reset }) controls.Children.Add(button);
+        _recognizeCurrent.Clicked += async (_, _) => await StartRecognitionAsync(document: false);
+        _recognizeDocument.Clicked += async (_, _) => await StartRecognitionAsync(document: true);
+        _cancelRecognition.Clicked += (_, _) => _ocrCancellation?.Cancel();
+        foreach (var button in new[] { search, _recognizeCurrent, _recognizeDocument,
+            _cancelRecognition, night, smaller, larger, family, reset }) controls.Children.Add(button);
         var options = new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = controls };
         var toolbar = new Grid();
         toolbar.Add(options);
@@ -113,6 +137,8 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
     {
         if (query.TryGetValue("Book", out var value) && value is BookItem book) _book = book;
         if (query.TryGetValue("Page", out var page) && page is int number) _pageNumber = number;
+        if (query.TryGetValue("OriginalReader", out var original) && original is ReaderPage reader)
+            _originalReader = reader;
     }
 
     protected override async void OnAppearing()
@@ -130,6 +156,12 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
                     VisualFilter = _settings.VisualFilter,
                     TextNightMode = _settings.VisualFilter == ReaderVisualFilter.NightInvert };
             _extractor = await PdfTextExtractor.OpenAsync(_book.FilePath);
+            try
+            {
+                using var document = OpenPdfStream(_book.FilePath);
+                _documentHash = await PdfOcrCache.FingerprintAsync(document);
+            }
+            catch { _documentHash = null; }
             if (_pageNumber <= 0) _pageNumber = Math.Clamp(_book.CurrentPage, 1, _extractor.PageCount);
             _timer = Dispatcher.CreateTimer();
             _timer.Interval = TimeSpan.FromSeconds(2);
@@ -149,12 +181,14 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
 
     protected override async void OnDisappearing()
     {
+        await _searchNavigation;
+        _ocrCancellation?.Cancel();
         _timer?.Stop();
         _selectionBar.Stop();
         _searchPanel.Hide();
         _notesPanel.Hide();
         await PersistPositionAsync(force: true);
-        if (_book != null) await (FindOriginalReader()?.GoToPdfPageAsync(_pageNumber,
+        if (!_returningToOriginal && _book != null) await ((_originalReader ?? FindOriginalReader())?.GoToPdfPageAsync(_pageNumber,
             _book.PdfTextOffset, _book.PdfScrollFraction) ?? Task.CompletedTask);
         _extractor?.Dispose();
         _extractor = null;
@@ -169,9 +203,22 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         if (_extractor == null || pageNumber < 1 || pageNumber > _extractor.PageCount) return;
         _ready = false;
         _pageNumber = pageNumber;
+        if (_ocrCancellation == null) _ocrStatus.IsVisible = false;
         _pendingOffset = Math.Max(0, offset);
         _pendingFraction = Math.Clamp(fraction, 0, 1);
         _pageData = await Task.Run(() => _extractor.ExtractPage(pageNumber));
+        _ocrResult = null;
+        if (PdfOcrPageComposer.NeedsOcr(_pageData))
+        {
+            var cached = await LoadCachedRecognitionAsync(pageNumber);
+            if (cached != null)
+            {
+                _ocrResult = cached;
+                _pageData = PdfOcrPageComposer.WithRecognizedText(_pageData, cached);
+                _ocrStatus.Text = $"Texto reconocido ({cached.Language}); revísalo, puede contener errores.";
+                _ocrStatus.IsVisible = true;
+            }
+        }
         if (!_pageData.HasText)
         {
             try
@@ -204,7 +251,119 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         }
         _title.Text = _book?.Title ?? "PDF";
         _position.Text = $"Página {pageNumber}/{_extractor.PageCount}";
+        _recognizeCurrent.IsVisible = _ocrResult == null &&
+            PdfOcrPageComposer.NeedsOcr(_pageData);
         RenderPage();
+    }
+
+    private static Stream OpenPdfStream(string path)
+    {
+#if ANDROID
+        if (path.StartsWith("content://", StringComparison.OrdinalIgnoreCase))
+            return Android.App.Application.Context.ContentResolver?.OpenInputStream(Android.Net.Uri.Parse(path)!)
+                ?? throw new FileNotFoundException("No se pudo abrir el PDF para la caché OCR.");
+#endif
+        return File.OpenRead(path.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
+            ? new Uri(path).LocalPath : path);
+    }
+
+    private async Task StartRecognitionAsync(bool document)
+    {
+        if (_book == null || _extractor == null || _ocrCancellation != null) return;
+        var choice = await DisplayActionSheetAsync("Idioma del texto", "Cancelar", null,
+            "Automático", "Español", "Inglés");
+        var language = choice switch
+        {
+            "Automático" => "auto",
+            "Español" => "es",
+            "Inglés" => "en",
+            _ => null
+        };
+        if (language == null) return;
+        _ocrLanguage = language;
+        var cancellation = new CancellationTokenSource();
+        _ocrCancellation = cancellation;
+        _recognizeCurrent.IsEnabled = false;
+        _recognizeDocument.IsEnabled = false;
+        _cancelRecognition.IsVisible = true;
+        _ocrStatus.IsVisible = true;
+        var processed = 0;
+        try
+        {
+            using var extractor = await PdfTextExtractor.OpenAsync(_book.FilePath, cancellation.Token);
+            using var renderer = await PdfBookSource.OpenAsync(_book.FilePath, _book.Title, cancellation.Token);
+            var pages = document ? Enumerable.Range(1, extractor.PageCount) : [_pageNumber];
+            foreach (var pageNumber in pages)
+            {
+                cancellation.Token.ThrowIfCancellationRequested();
+                _ocrStatus.Text = $"Reconociendo {pageNumber}/{extractor.PageCount}…";
+                var result = await RecognizePageAsync(extractor, renderer, pageNumber, language,
+                    cancellation.Token);
+                if (result == null) continue;
+                processed++;
+                if (!document && _pageData?.Number == pageNumber)
+                {
+                    _ocrResult = result;
+                    _pageData = PdfOcrPageComposer.WithRecognizedText(_pageData, result);
+                    _recognizeCurrent.IsVisible = false;
+                    _pendingOffset = 0;
+                    _pendingFraction = 0;
+                    RenderPage();
+                }
+            }
+            if (document && _loaded && _extractor != null)
+                await OpenPageAsync(_pageNumber);
+            _ocrStatus.Text = processed == 0
+                ? "No se detectó texto nuevo. Las imágenes siguen disponibles."
+                : $"OCR completado en {processed} página(s); el texto puede contener errores.";
+        }
+        catch (OperationCanceledException)
+        {
+            _ocrStatus.Text = $"OCR cancelado. {processed} página(s) procesada(s).";
+        }
+        catch (Exception ex)
+        {
+            _ocrStatus.Text = $"OCR no disponible: {ex.Message}";
+        }
+        finally
+        {
+            if (ReferenceEquals(_ocrCancellation, cancellation)) _ocrCancellation = null;
+            cancellation.Dispose();
+            _recognizeCurrent.IsEnabled = true;
+            _recognizeDocument.IsEnabled = true;
+            _cancelRecognition.IsVisible = false;
+        }
+    }
+
+    private async Task<PdfOcrResult?> RecognizePageAsync(PdfTextExtractor extractor,
+        PdfBookSource renderer, int pageNumber, string language, CancellationToken ct)
+    {
+        var page = await Task.Run(() => extractor.ExtractPage(pageNumber, includeImages: false), ct);
+        if (!PdfOcrPageComposer.NeedsOcr(page)) return null;
+        if (_documentHash != null)
+        {
+            var cached = await _ocrCache.ReadAsync(_documentHash, pageNumber, language, ct);
+            if (cached != null) return cached;
+        }
+        using var bitmap = await renderer.GetPageBitmapAsync(pageNumber - 1, 1800, ct);
+        if (bitmap == null) return null;
+        var recognized = await _ocr.RecognizeAsync(bitmap, page, language, ct);
+        if (!recognized.HasText) return null;
+        if (_documentHash != null)
+            await _ocrCache.WriteAsync(_documentHash, recognized, ct);
+        return recognized;
+    }
+
+    private async Task<PdfOcrResult?> LoadCachedRecognitionAsync(int pageNumber,
+        CancellationToken ct = default)
+    {
+        if (_documentHash == null) return null;
+        foreach (var language in new[] { _ocrLanguage, "auto", "es", "en" }.Distinct())
+        {
+            var cached = await _ocrCache.ReadAsync(_documentHash, pageNumber, language, ct);
+            if (cached != null) return cached;
+        }
+        return null;
     }
 
     private void RenderPage()
@@ -237,18 +396,32 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         using var source = await Task.Run(() => PdfTextExtractor.OpenAsync(_book.FilePath, cancellationToken),
             cancellationToken);
         await DocumentTextSearch.SearchAsync(source.PageCount,
-            (index, token) =>
+            async (index, token) =>
             {
                 token.ThrowIfCancellationRequested();
-                return string.Concat(source.ExtractPage(index + 1, includeImages: false).Text.Select(block => block.Text));
+                var page = source.ExtractPage(index + 1, includeImages: false);
+                if (PdfOcrPageComposer.NeedsOcr(page))
+                {
+                    var cached = await LoadCachedRecognitionAsync(index + 1, token);
+                    if (cached != null)
+                        return string.Concat(cached.Lines.Select(line => line.Text));
+                }
+                return string.Concat(page.Text.Select(block => block.Text));
             }, term, progress, cancellationToken);
     }
 
-    private async Task NavigateToSearchHitAsync(DocumentSearchHit hit)
+    private Task NavigateToSearchHitAsync(DocumentSearchHit hit)
+    {
+        _searchNavigation = NavigateToSearchHitCoreAsync(hit);
+        return _searchNavigation;
+    }
+
+    private async Task NavigateToSearchHitCoreAsync(DocumentSearchHit hit)
     {
         if (_extractor == null || hit.UnitIndex < 0 || hit.UnitIndex >= _extractor.PageCount) return;
         await PersistPositionAsync(force: true);
         _pendingSearchHit = hit;
+        _activeSearchHit = hit;
         await OpenPageAsync(hit.UnitIndex + 1, hit.TextOffset);
         await PersistStartAsync(hit.TextOffset);
     }
@@ -299,13 +472,17 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         if (first < 0) return;
         if (last < 0) last = _pageData.Text.Count - 1;
         var blocks = _pageData.Text.Skip(first).Take(last - first + 1).ToArray();
+        var precise = _ocrResult == null ? null : PdfOcrPageComposer.BoundsForRange(_ocrResult,
+            anchor.Start, anchor.Length);
         await _database.SaveFragmentCommentAsync(new FragmentComment
         {
             BookId = _book.Id, Format = BookFormat.Pdf, PageNumber = _pageNumber,
             TextOffset = anchor.Start, Quote = anchor.Quote, AnchorText = anchor.AnchorText,
             Prefix = anchor.Prefix, Suffix = anchor.Suffix, Comment = comment.Trim(),
-            PdfLeft = blocks.Min(block => block.Left), PdfBottom = blocks.Min(block => block.Bottom),
-            PdfRight = blocks.Max(block => block.Right), PdfTop = blocks.Max(block => block.Top)
+            PdfLeft = precise?.Left ?? blocks.Min(block => block.Left),
+            PdfBottom = precise?.Bottom ?? blocks.Min(block => block.Bottom),
+            PdfRight = precise?.Right ?? blocks.Max(block => block.Right),
+            PdfTop = precise?.Top ?? blocks.Max(block => block.Top)
         });
         await _selectionBar.ClearAsync();
     }
@@ -318,6 +495,11 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         {
             var page = note.PageNumber == _pageNumber && _pageData != null ? _pageData :
                 await Task.Run(() => _extractor.ExtractPage(note.PageNumber, includeImages: false));
+            if (PdfOcrPageComposer.NeedsOcr(page))
+            {
+                var cached = await LoadCachedRecognitionAsync(note.PageNumber);
+                if (cached != null) page = PdfOcrPageComposer.WithRecognizedText(page, cached);
+            }
             var text = string.Concat(page.Text.Select(block => block.Text));
             offset = FragmentCommentAnchor.Locate(text, note);
         }
@@ -330,6 +512,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             return;
         }
         _pendingSearchHit = new DocumentSearchHit(note.PageNumber - 1, offset.Value, note.AnchorText.Length, "");
+        _activeSearchHit = _pendingSearchHit;
         await OpenPageAsync(note.PageNumber, offset.Value);
         await PersistStartAsync(offset.Value);
     }
@@ -357,10 +540,24 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
 
     private async Task ReturnToOriginalAsync()
     {
+        await _searchNavigation;
         await PersistPositionAsync(force: true);
-        if (_book != null) await (FindOriginalReader()?.GoToPdfPageAsync(_pageNumber,
-            _book.PdfTextOffset, _book.PdfScrollFraction) ?? Task.CompletedTask);
+        var original = _originalReader ?? FindOriginalReader();
+        var pageNumber = _pageNumber;
+        var result = _ocrResult;
+        var page = _pageData;
+        var hit = _activeSearchHit;
+        _returningToOriginal = true;
         await Shell.Current.GoToAsync("..");
+        if (_book != null && original != null)
+        {
+            await original.GoToPdfPageAsync(pageNumber, _book.PdfTextOffset,
+                _book.PdfScrollFraction);
+            if (result != null && page != null && hit is { } searchHit &&
+                searchHit.UnitIndex + 1 == pageNumber)
+                original.ShowOcrHighlight(result, searchHit.TextOffset, searchHit.Length,
+                    page.Width, page.Height);
+        }
     }
 
     private static ReaderPage? FindOriginalReader() =>

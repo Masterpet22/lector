@@ -31,6 +31,25 @@ public static class DocumentTextSearch
             }
         }, cancellationToken);
 
+    public static Task SearchAsync(int unitCount, Func<int, CancellationToken, Task<string>> readUnit,
+        string query, IProgress<DocumentSearchProgress> progress, CancellationToken cancellationToken) =>
+        Task.Run(async () =>
+        {
+            var term = query.Trim();
+            if (term.Length == 0) return;
+            var total = 0;
+            for (var unit = 0; unit < unitCount; unit++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var content = await readUnit(unit, cancellationToken).ConfigureAwait(false);
+                var matches = FindMatches(content, term, unit, MaxResults - total, cancellationToken);
+                total += matches.Count;
+                var reached = total >= MaxResults;
+                progress.Report(new DocumentSearchProgress(unit, unitCount, matches, reached));
+                if (reached) break;
+            }
+        }, cancellationToken);
+
     public static IReadOnlyList<DocumentSearchHit> FindMatches(string text, string query, int unitIndex,
         int limit = MaxResults, CancellationToken cancellationToken = default)
     {

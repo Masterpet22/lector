@@ -1,6 +1,6 @@
 # Plan de desarrollo · lectura PDF y EPUB
 
-**Estado general:** fase 1 completada el 3 de diciembre de 2026; fases 2 a 6 pendientes. Implementar por fases en Android y Windows, con lectura local sin conexión y sin modificar los documentos originales. Orden recomendado: imágenes del PDF adaptable → OCR → herramientas de texto del PDF normal → navegación → tipografía → interfaz.
+**Estado general:** fases 1 y 2 completadas el 3 de diciembre de 2026; fases 3 a 6 pendientes. Implementar por fases en Android y Windows, con lectura local sin conexión y sin modificar los documentos originales. Orden recomendado: imágenes del PDF adaptable → OCR → herramientas de texto del PDF normal → navegación → tipografía → interfaz.
 
 ## Punto de partida
 
@@ -23,7 +23,7 @@
 
 ## Fase 2 · OCR local para páginas escaneadas
 
-**Estado:** pendiente.
+**Estado:** completada el 3 de diciembre de 2026.
 
 - Evaluar y elegir un motor OCR que funcione **sin conexión** en Android desde API 24 y en Windows. Comparar licencia, tamaño de la app y de los modelos, precisión en español e inglés, acentos, tiempos y memoria. Definir cómo se distribuyen los idiomas y una alternativa clara si un modelo no está disponible.
 - Detectar páginas sin capa de texto o con texto insuficiente sin repetir OCR sobre páginas que ya tienen texto válido. Ofrecer «Reconocer texto» para la página actual y, opcionalmente, para el documento con progreso y cancelación. Procesar páginas de una en una fuera del hilo de interfaz y limitar resolución, memoria y trabajo simultáneo.
@@ -32,6 +32,10 @@
 - Mantener las imágenes visibles en el modo adaptable y «Página original» como salida inmediata cuando el OCR no encuentre texto, se cancele o falle. Mostrar al usuario el estado y las limitaciones del resultado reconocido.
 
 **Criterio de aceptación.** Sin Internet, una página escaneada en español y otra en inglés producen texto legible y seleccionable en Android y Windows; búsqueda, copia y navegación llegan al mismo pasaje. Los resaltados coinciden con la página original incluso tras giro y zoom. Un documento largo puede cancelarse sin bloquear la interfaz y no se vuelve a reconocer una página cuyo resultado válido esté en caché.
+
+**Implementación y verificación.** Android utiliza [ML Kit Text Recognition v2 con el modelo latino incluido](https://developers.google.com/ml-kit/vision/text-recognition/v2/android), disponible desde API 23 y sin descarga al reconocer; el modelo aumenta la app aproximadamente 4 MB por arquitectura. El [enlace .NET](https://www.nuget.org/packages/Xamarin.Google.MLKit.TextRecognition) es MIT y la biblioteca Java se rige por los términos de ML Kit. Windows usa `Windows.Media.Ocr` y los paquetes OCR de idioma instalados; si falta el idioma elegido, se informa cómo instalarlo o elegir otro. Las páginas sin texto suficiente se reconocen de una en una, con imagen de hasta 1800 píxeles, progreso y cancelación. Las líneas y palabras guardan coordenadas PDF; las columnas claramente separadas se leen en orden, y el resaltado en la página original usa la misma transformación de zoom y desplazamiento del visor. Los motores usados no entregan una confianza comparable para cada palabra: no se inventa una puntuación y se advierte que el texto puede contener errores. Si no se obtiene texto, permanece la imagen y siempre está disponible «Página original»; cuando el OCR encuentra solo unas pocas palabras sobre una portada ilustrada, conserva la imagen completa antes de la transcripción. Los escaneos de texto extenso reemplazan la imagen completa con texto adaptable para no duplicar toda la página. Los resultados se guardan en caché privada de 32 MB, por SHA-256 del archivo, página, idioma y versión del OCR; el cambio a `pdf-ocr-v2` invalida resultados anteriores y los respaldos no incluyen esta caché. Los comentarios sí conservan sus anclajes PDF en la base de datos respaldada.
+
+**Pruebas.** Pasan 191 pruebas automatizadas; Android y Windows compilan sin advertencias. En el teléfono, sin Wi-Fi ni datos, se reconocieron páginas escaneadas en español e inglés; la búsqueda sin acento de «capítulo» y la búsqueda inglesa llegaron al pasaje. Se verificó visualmente el resaltado sobre la página original en vertical, con zoom, desplazamiento y giro horizontal. Un OCR de 40 páginas se canceló tras 34 sin bloquear los controles. La caché anterior dejó de ofrecer texto al instalar la versión nueva; la caché `pdf-ocr-v2` volvió a mostrar una página reconocida al salir y entrar sin repetir OCR. Se corrigió y comprobó el regreso inmediato desde un resultado de búsqueda de la página 4 mientras el lector original estaba en la 3: se abre la página 4 con el resaltado correcto. El botón Atrás también conserva la página 5 elegida en el modo adaptable. En Windows, se ejecutó el motor local con `es-MX` y `en-US` sobre ambas páginas de prueba y se obtuvieron líneas legibles; una muestra inglesa con letra diminuta mostró errores, como límite de precisión. Con el PDF «El Señor de los Anillos» abierto en la app Windows, el OCR español reconoció el título de la portada, la búsqueda de «TOLKIEN» abrió la coincidencia y «Página original» resaltó la palabra sobre la imagen. Se corrigió además la pérdida de portadas tras OCR: si hay poco texto reconocido, la ilustración se muestra antes de la transcripción; se verificó visualmente al reabrir la página desde la caché.
 
 ## Fase 3 · Funciones de texto en el PDF normal
 
