@@ -40,6 +40,8 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 RightToLeftManga = _settings?.RightToLeftMangaMode ?? false,
                 VisualFilter = _settings?.VisualFilter ?? ReaderVisualFilter.None,
                 VolumeButtonNavigationEnabled = _settings?.VolumeButtonNavigationEnabled,
+                DefaultTextFontFamily = _settings?.DefaultTextFontFamily,
+                DefaultTextFontPercent = _settings?.DefaultTextFontPercent,
                 OnlineTagLanguage = _onlineTagSettings?.Language
             }
         };
@@ -112,6 +114,8 @@ public sealed class LibraryBackupService : ILibraryBackupService
             {
                 _settings.VolumeButtonNavigationEnabled = volumeNavigation;
             }
+            if (preferences.DefaultTextFontFamily is { } family) _settings.DefaultTextFontFamily = family;
+            if (preferences.DefaultTextFontPercent is { } size) _settings.DefaultTextFontPercent = size;
         }
         if (backup.GlobalPreferences?.OnlineTagLanguage is { } language && _onlineTagSettings != null)
             _onlineTagSettings.Language = language;
@@ -125,7 +129,9 @@ public sealed class LibraryBackupService : ILibraryBackupService
         if (backup.Books == null) throw new InvalidDataException("Falta la lista de documentos.");
         if (backup.GlobalPreferences is { } global &&
             (!Enum.IsDefined(global.LayoutMode) || !Enum.IsDefined(global.PageFitMode) ||
-             !Enum.IsDefined(global.VisualFilter)))
+             !Enum.IsDefined(global.VisualFilter) ||
+             (global.DefaultTextFontFamily is { } family && !Enum.IsDefined(family)) ||
+             (global.DefaultTextFontPercent is { } size && size is < 70 or > 200)))
             throw new InvalidDataException("El respaldo contiene ajustes generales inválidos.");
 
         var ids = new HashSet<string>(StringComparer.Ordinal);

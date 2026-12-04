@@ -17,4 +17,6 @@ public interface IReaderSettingsService
     bool VolumeButtonNavigationEnabled { get; set; }
     ReaderLayoutMode LayoutMode { get; set; }
     PageFitMode PageFitMode { get; set; }
+    TextFontFamily DefaultTextFontFamily { get; set; }
+    int DefaultTextFontPercent { get; set; }
 }

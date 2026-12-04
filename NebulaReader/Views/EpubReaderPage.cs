@@ -149,11 +149,14 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         night.Clicked += async (_, _) => await ChangeTextStyleAsync(p => p.TextNightMode = !p.TextNightMode);
         _smaller.Clicked += async (_, _) => await ChangeTextStyleAsync(p => p.TextFontPercent = Math.Max(70, p.TextFontPercent - 10));
         _larger.Clicked += async (_, _) => await ChangeTextStyleAsync(p => p.TextFontPercent = Math.Min(200, p.TextFontPercent + 10));
-        _family.Clicked += async (_, _) => await ChangeTextStyleAsync(p => p.TextFontFamily =
-            (TextFontFamily)(((int)p.TextFontFamily + 1) % 3));
+        _family.Clicked += async (_, _) =>
+        {
+            var chosen = await TextFontPicker.ChooseAsync(this, _preferences.TextFontFamily);
+            if (chosen is { } family) await ChangeTextStyleAsync(p => p.TextFontFamily = family);
+        };
         var reset = new Button { Text = "Restablecer" };
         reset.Clicked += async (_, _) => await ChangeTextStyleAsync(p =>
-        { p.TextNightMode = false; p.TextFontPercent = 100; p.TextFontFamily = TextFontFamily.Serif; });
+        { p.TextNightMode = false; p.TextFontPercent = _settings.DefaultTextFontPercent; p.TextFontFamily = _settings.DefaultTextFontFamily; });
         _zoomIn.Clicked += async (_, _) => await SetFixedZoomAsync(Math.Min(300, _fixedZoomPercent + 25));
         _zoomOut.Clicked += async (_, _) => await SetFixedZoomAsync(Math.Max(75, _fixedZoomPercent - 25));
         var controls = new HorizontalStackLayout { Spacing = 6, Padding = new Thickness(8, 2) };
@@ -192,7 +195,8 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
                 new BookReaderPreferences { BookId = _book.Id, LayoutMode = _settings.LayoutMode,
                     PageFitMode = _settings.PageFitMode, RightToLeftManga = _settings.RightToLeftMangaMode,
                     VisualFilter = _settings.VisualFilter,
-                    TextNightMode = _settings.VisualFilter == ReaderVisualFilter.NightInvert };
+                    TextNightMode = _settings.VisualFilter == ReaderVisualFilter.NightInvert,
+                    TextFontPercent = _settings.DefaultTextFontPercent, TextFontFamily = _settings.DefaultTextFontFamily };
             _source = await _sources.CreateAsync(_book.FilePath) as EpubBookSource
                 ?? throw new InvalidDataException("El archivo no es un EPUB válido.");
             _chapterIndex = Math.Max(0, _source.Chapters.ToList().FindIndex(c => c.Path == _book.EpubSpinePath));

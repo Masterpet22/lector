@@ -71,6 +71,37 @@ public partial class SettingsViewModel : BaseViewModel
         "Ajustar al alto"
     ];
 
+    public IReadOnlyList<string> TextFontOptions { get; } = ["Serif", "Sin serifas", "Monoespaciada"];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TextPreviewFont))]
+    public partial int SelectedTextFontIndex { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TextPreviewSize))]
+    [NotifyPropertyChangedFor(nameof(TextSizeLabel))]
+    public partial double DefaultTextSize { get; set; } = 100;
+
+    public string TextPreviewFont => OperatingSystem.IsWindows()
+        ? SelectedTextFontIndex switch { 1 => "Arial", 2 => "Consolas", _ => "Georgia" }
+        : SelectedTextFontIndex switch { 1 => "sans-serif", 2 => "monospace", _ => "serif" };
+    public double TextPreviewSize => 18 * DefaultTextSize / 100;
+    public string TextSizeLabel => $"{Math.Round(DefaultTextSize / 10) * 10:0} %";
+
+    partial void OnSelectedTextFontIndexChanged(int value)
+    {
+        if (value is >= 0 and <= 2) _settingsService.DefaultTextFontFamily = (TextFontFamily)value;
+    }
+
+    partial void OnDefaultTextSizeChanged(double value) =>
+        _settingsService.DefaultTextFontPercent = (int)Math.Round(value / 10) * 10;
+
+    public void ResetTextDefaults()
+    {
+        SelectedTextFontIndex = 0;
+        DefaultTextSize = 100;
+    }
+
     [ObservableProperty]
     public partial bool NightReadingModeEnabled { get; set; }
 
@@ -125,6 +156,8 @@ public partial class SettingsViewModel : BaseViewModel
         _onlineTagSettings = onlineTagSettings;
         SelectedTagLanguage = TagLanguages.Options.First(option => option.Code == _onlineTagSettings.Language);
         _settingsService = settingsService;
+        SelectedTextFontIndex = (int)_settingsService.DefaultTextFontFamily;
+        DefaultTextSize = _settingsService.DefaultTextFontPercent;
         _fullScreenService = fullScreenService;
         _importedFolderStore = importedFolderStore;
         _pageCacheService = pageCacheService;

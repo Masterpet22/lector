@@ -15,6 +15,20 @@ public sealed class ReaderSettingsService : IReaderSettingsService
     private const string VolumeButtonNavigationKey = "reader_volume_button_navigation";
     private const string LayoutModeKey = "reader_layout_mode";
     private const string PageFitModeKey = "reader_page_fit_mode";
+    private const string TextFamilyKey = "reader_text_family";
+    private const string TextSizeKey = "reader_text_size";
+
+    public TextFontFamily DefaultTextFontFamily
+    {
+        get { var raw = AppPreferences.Get(TextFamilyKey, 0); return Enum.IsDefined(typeof(TextFontFamily), raw) ? (TextFontFamily)raw : TextFontFamily.Serif; }
+        set { if (!Enum.IsDefined(value)) return; AppPreferences.Set(TextFamilyKey, (int)value); NotifyChanged(); }
+    }
+
+    public int DefaultTextFontPercent
+    {
+        get => Math.Clamp(AppPreferences.Get(TextSizeKey, 100), 70, 200);
+        set { AppPreferences.Set(TextSizeKey, Math.Clamp(value, 70, 200)); NotifyChanged(); }
+    }
 
     private readonly WeakEventManager _settingsChangedWeakEvent = new();
 

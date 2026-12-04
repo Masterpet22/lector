@@ -18,6 +18,12 @@ public partial class SettingsPage : ContentPage
         SafeAreaEdges = new Microsoft.Maui.SafeAreaEdges(Microsoft.Maui.SafeAreaRegions.Container);
 #endif
         BindingContext = viewModel;
+        TextPreviewWeb.Loaded += (_, _) => RefreshTextPreviewFont();
+        ViewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(ViewModel.SelectedTextFontIndex) or nameof(ViewModel.DefaultTextSize))
+                Dispatcher.Dispatch(RefreshTextPreviewFont);
+        };
     }
 
     protected override async void OnAppearing()
@@ -52,6 +58,14 @@ public partial class SettingsPage : ContentPage
         ViewModel.InterfaceScalePercent = 100;
         ViewModel.ApplyInterfaceScale();
     }
+
+    private void OnResetTextDefaultsClicked(object sender, EventArgs e) => ViewModel.ResetTextDefaults();
+
+    private void RefreshTextPreviewFont() => TextPreviewWeb.Source = new HtmlWebViewSource
+    {
+        Html = TextFontPicker.PreviewHtml((Models.TextFontFamily)ViewModel.SelectedTextFontIndex,
+            ViewModel.TextPreviewSize)
+    };
 
     private enum ChoiceKind { LayoutMode, PageFitMode, TagLanguage }
 

@@ -39,7 +39,9 @@ public class DeliveryFiveTests
                 PageFitMode = PageFitMode.FitWidth,
                 RightToLeftMangaMode = true,
                 VisualFilter = ReaderVisualFilter.Sepia,
-                VolumeButtonNavigationEnabled = false
+                VolumeButtonNavigationEnabled = false,
+                DefaultTextFontFamily = TextFontFamily.Monospace,
+                DefaultTextFontPercent = 150
             };
             var sourceTagSettings = new TestOnlineTagSettings { Language = "fr" };
             using var data = new MemoryStream();
@@ -64,6 +66,8 @@ public class DeliveryFiveTests
             Assert.True(targetSettings.RightToLeftMangaMode);
             Assert.Equal(ReaderVisualFilter.Sepia, targetSettings.VisualFilter);
             Assert.False(targetSettings.VolumeButtonNavigationEnabled);
+            Assert.Equal(TextFontFamily.Monospace, targetSettings.DefaultTextFontFamily);
+            Assert.Equal(150, targetSettings.DefaultTextFontPercent);
             Assert.Equal("fr", targetTagSettings.Language);
             var restored = await target.GetBookByIdAsync(manga.Id);
             Assert.NotNull(restored);
@@ -91,6 +95,17 @@ public class DeliveryFiveTests
             Assert.Equal(8, restored.CurrentPage);
             Assert.Equal([4, 8], await target.GetBookmarkedPagesAsync(manga.Id));
             Assert.Equal(2, (await target.GetBooksAsync()).Count);
+
+            var olderSettings = new TestReaderSettings { DefaultTextFontFamily = TextFontFamily.SansSerif,
+                DefaultTextFontPercent = 130 };
+            var oldBackup = json.Replace("\"defaultTextFontFamily\": \"Monospace\",", "", StringComparison.Ordinal)
+                .Replace("\"defaultTextFontPercent\": 150,", "", StringComparison.Ordinal);
+            Assert.DoesNotContain("defaultTextFontFamily", oldBackup);
+            Assert.DoesNotContain("defaultTextFontPercent", oldBackup);
+            await new LibraryBackupService(target, olderSettings).ImportAsync(
+                new MemoryStream(Encoding.UTF8.GetBytes(oldBackup)));
+            Assert.Equal(TextFontFamily.SansSerif, olderSettings.DefaultTextFontFamily);
+            Assert.Equal(130, olderSettings.DefaultTextFontPercent);
 
             var invalid = Encoding.UTF8.GetBytes("{\"schema\":\"nebula-reader-data\",\"version\":1,\"books\":[{\"id\":\"bad\",\"title\":\"\"}]}");
             await Assert.ThrowsAsync<InvalidDataException>(() => new LibraryBackupService(target).ImportAsync(new MemoryStream(invalid)));
@@ -158,6 +173,8 @@ public class DeliveryFiveTests
         public bool VolumeButtonNavigationEnabled { get; set; } = true;
         public ReaderLayoutMode LayoutMode { get; set; }
         public PageFitMode PageFitMode { get; set; }
+        public TextFontFamily DefaultTextFontFamily { get; set; }
+        public int DefaultTextFontPercent { get; set; } = 100;
     }
 
     private sealed class TestOnlineTagSettings : IOnlineTagSettings

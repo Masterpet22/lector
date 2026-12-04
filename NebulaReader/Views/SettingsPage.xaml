@@ -105,6 +105,26 @@
             </Border>
 
             <!-- Sección: Disposición y ajuste -->
+            <Border Style="{StaticResource SectionPanel}" StrokeShape="RoundRectangle 20" Padding="20">
+                <VerticalStackLayout Spacing="12">
+                    <Label Text="TEXTO ADAPTABLE Y EPUB" TextColor="{StaticResource NeonPurpleBright}"
+                           FontFamily="OpenSansSemibold" FontSize="12" CharacterSpacing="1.4" />
+                    <Label Text="Valores iniciales para libros nuevos. Los cambios dentro de cada libro se guardan por separado."
+                           TextColor="{StaticResource TextSecondary}" FontSize="13" />
+                    <Label Text="Fuente inicial" TextColor="{StaticResource TextPrimary}" />
+                    <Picker ItemsSource="{Binding TextFontOptions}" SelectedIndex="{Binding SelectedTextFontIndex}"
+                            TextColor="{StaticResource TextPrimary}" Title="Elegir fuente inicial"
+                            SemanticProperties.Description="Fuente inicial para PDF adaptable y EPUB" />
+                    <Label Text="Tamaño inicial" TextColor="{StaticResource TextPrimary}" />
+                    <Label Text="{Binding TextSizeLabel}" TextColor="{StaticResource TextSecondary}" />
+                    <Slider Minimum="70" Maximum="200" Value="{Binding DefaultTextSize}"
+                            MinimumTrackColor="{StaticResource NeonPurpleBright}"
+                            SemanticProperties.Description="Tamaño inicial del texto" />
+                    <WebView x:Name="TextPreviewWeb" HeightRequest="58" InputTransparent="True" />
+                    <Button Text="Restablecer fuente y tamaño" Clicked="OnResetTextDefaultsClicked" />
+                </VerticalStackLayout>
+            </Border>
+
             <Border x:Name="LayoutPanel" Style="{StaticResource SectionPanel}"
                     StrokeShape="RoundRectangle 20"
                     Padding="20">

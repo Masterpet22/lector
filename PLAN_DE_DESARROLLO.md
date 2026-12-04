@@ -1,6 +1,6 @@
 # Plan de desarrollo · lectura PDF y EPUB
 
-**Estado general:** fases 1 y 2 completadas el 3 de diciembre de 2026 y fases 3 y 4 completadas el 4 de diciembre de 2026; fases 5 y 6 pendientes. Implementar por fases en Android y Windows, con lectura local sin conexión y sin modificar los documentos originales. Orden recomendado: imágenes del PDF adaptable → OCR → herramientas de texto del PDF normal → navegación → tipografía → interfaz.
+**Estado general:** fases 1 y 2 completadas el 3 de diciembre de 2026 y fases 3, 4 y 5 completadas el 4 de diciembre de 2026; fase 6 pendiente. Implementar por fases en Android y Windows, con lectura local sin conexión y sin modificar los documentos originales. Orden recomendado: imágenes del PDF adaptable → OCR → herramientas de texto del PDF normal → navegación → tipografía → interfaz.
 
 ## Punto de partida
 
@@ -66,7 +66,7 @@
 
 ## Fase 5 · Lista de fuentes y valores generales
 
-**Estado:** pendiente.
+**Estado:** completada el 4 de diciembre de 2026.
 
 - Hacer que «Fuente» abra una lista accesible con nombre y muestra renderizada en cada familia. Señalar la fuente activa y aplicarla al tocarla. Definir fuentes integradas o equivalencias fiables en Android y Windows, con alternativa visible si alguna falta.
 - Añadir en Configuración fuente y tamaño iniciales para PDF adaptable y EPUB ajustable, con vista previa y restablecimiento. Un libro nuevo hereda esos valores; el cambio dentro de un libro se guarda como excepción. «Restablecer este libro» adopta los valores generales actuales.
@@ -74,6 +74,8 @@
 - Exportar e importar los nuevos valores generales en el respaldo, aceptando respaldos anteriores sin esos campos y manteniendo las excepciones por libro.
 
 **Criterio de aceptación.** La lista permite comparar fuentes antes de elegir. Un libro nuevo hereda los ajustes generales, una excepción sobrevive al reinicio y al respaldo, y restablecer vuelve a los valores generales sin perder el pasaje.
+
+**Implementación y verificación.** «Fuente» abre una lista accesible con Serif, Sin serifas y Monoespaciada, cada una con una muestra HTML renderizada como en el libro, e indica la selección activa. El estilo usa fuentes del sistema con alternativas CSS para Android y Windows. Configuración guarda fuente y tamaño iniciales entre 70 % y 200 %, muestra una vista previa y permite restablecerlos. Los libros nuevos heredan esos valores; los cambios de cada libro se guardan por separado y «Restablecer» en el lector toma los valores generales actuales sin reiniciar la posición. EPUB de diseño fijo y PDF original mantienen su maquetación. El respaldo incluye los valores nuevos y acepta respaldos anteriores sin ellos. En Windows se comprobó visualmente el ajuste general, su persistencia tras reiniciar la app, la lista de fuentes y el cambio de tipografía en un EPUB sin perder el pasaje. En Android, la APK de pruebas mostró las tres muestras distintas y la fuente activa; se aplicaron Monoespaciada y Serif al EPUB de prueba conservando el contenido y la posición. En Configuración se comprobó que la vista previa cambia al elegir Monoespaciada y al subir el tamaño a 140 %; después se restablecieron Serif y 100 %. Pasan 193 pruebas automatizadas. Android ARM64 compiló con 0 advertencias y 0 errores; Windows compiló con 0 errores y la advertencia NU1801 al no poder consultar nuget.org.
 
 ## Fase 6 · Interfaz coherente e iconos compactos
 

@@ -24,6 +24,8 @@ public sealed class BackupGlobalPreferences
     public bool RightToLeftManga { get; set; }
     public ReaderVisualFilter VisualFilter { get; set; }
     public bool? VolumeButtonNavigationEnabled { get; set; }
+    public TextFontFamily? DefaultTextFontFamily { get; set; }
+    public int? DefaultTextFontPercent { get; set; }
     public string? OnlineTagLanguage { get; set; }
 }
 

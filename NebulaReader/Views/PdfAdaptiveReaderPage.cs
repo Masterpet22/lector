@@ -106,11 +106,14 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         var larger = new Button { Text = "A+" };
         larger.Clicked += async (_, _) => await ChangeStyleAsync(p => p.TextFontPercent = Math.Min(200, p.TextFontPercent + 10));
         var family = new Button { Text = "Fuente" };
-        family.Clicked += async (_, _) => await ChangeStyleAsync(p => p.TextFontFamily =
-            (TextFontFamily)(((int)p.TextFontFamily + 1) % 3));
+        family.Clicked += async (_, _) =>
+        {
+            var chosen = await TextFontPicker.ChooseAsync(this, _preferences.TextFontFamily);
+            if (chosen is { } selected) await ChangeStyleAsync(p => p.TextFontFamily = selected);
+        };
         var reset = new Button { Text = "Restablecer" };
         reset.Clicked += async (_, _) => await ChangeStyleAsync(p =>
-        { p.TextNightMode = false; p.TextFontPercent = 100; p.TextFontFamily = TextFontFamily.Serif; });
+        { p.TextNightMode = false; p.TextFontPercent = _settings.DefaultTextFontPercent; p.TextFontFamily = _settings.DefaultTextFontFamily; });
         var controls = new HorizontalStackLayout { Spacing = 6, Padding = new Thickness(8, 2) };
         var search = new Button { Text = "Buscar en el documento" };
         search.Clicked += (_, _) => _searchPanel.Show();
@@ -183,7 +186,8 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
                 new BookReaderPreferences { BookId = _book.Id, LayoutMode = _settings.LayoutMode,
                     PageFitMode = _settings.PageFitMode, RightToLeftManga = _settings.RightToLeftMangaMode,
                     VisualFilter = _settings.VisualFilter,
-                    TextNightMode = _settings.VisualFilter == ReaderVisualFilter.NightInvert };
+                    TextNightMode = _settings.VisualFilter == ReaderVisualFilter.NightInvert,
+                    TextFontPercent = _settings.DefaultTextFontPercent, TextFontFamily = _settings.DefaultTextFontFamily };
             _extractor = await PdfTextExtractor.OpenAsync(_book.FilePath);
             try
             {
