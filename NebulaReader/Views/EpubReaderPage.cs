@@ -16,7 +16,17 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
     private readonly Label _title = new() { FontSize = 16, FontAttributes = FontAttributes.Bold,
         TextColor = Colors.White, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
     private readonly Label _position = new() { FontSize = 13, TextColor = Colors.White,
-        HorizontalTextAlignment = TextAlignment.Center, VerticalOptions = LayoutOptions.Center };
+        HorizontalTextAlignment = TextAlignment.Center, VerticalOptions = LayoutOptions.Center,
+        LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 };
+    private readonly Slider _unitSlider = new() { Minimum = 1, Maximum = 2,
+        MinimumTrackColor = Color.FromArgb("#A443EE"), ThumbColor = Color.FromArgb("#D582FF") };
+    private readonly Slider _fractionSlider = new() { Minimum = 0, Maximum = 100,
+        MinimumTrackColor = Color.FromArgb("#A443EE"), ThumbColor = Color.FromArgb("#D582FF") };
+    private readonly Label _unitSliderLabel = new() { Text = "Capítulo", FontSize = 12,
+        TextColor = Colors.White, VerticalOptions = LayoutOptions.Center };
+    private readonly Grid _fractionRow = new() { ColumnDefinitions =
+        { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) },
+        ColumnSpacing = 8 };
     private readonly DocumentSearchPanel _searchPanel;
     private readonly TextSelectionBar _selectionBar;
     private readonly ReaderNotesPanel _notesPanel;
@@ -41,6 +51,12 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
     private double _lastSavedFraction = -1;
     private int _lastSavedChapter = -1;
     private DocumentSearchHit? _pendingSearchHit;
+    private bool _unitSliderDragging;
+    private bool _fractionSliderDragging;
+    private bool _settingNavigationSliders;
+    private int _navigationGeneration;
+    private CancellationTokenSource? _unitJumpDelay;
+    private CancellationTokenSource? _fractionJumpDelay;
 
     public EpubReaderPage(IBookSourceFactory sources, ILibraryDatabase database, IReaderSettingsService settings)
     {
@@ -84,10 +100,51 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         previous.Clicked += async (_, _) => await ChangeChapterAsync(-1);
         var next = new Button { Text = "Siguiente ›" };
         next.Clicked += async (_, _) => await ChangeChapterAsync(1);
-        var footer = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Auto),
+        SemanticProperties.SetDescription(_unitSlider, "Ir a capítulo o página del EPUB");
+        SemanticProperties.SetDescription(_fractionSlider, "Avance dentro del capítulo");
+        _unitSlider.DragStarted += (_, _) => { _unitSliderDragging = true; CancelNavigationJump(); PreviewUnit(); };
+        _unitSlider.ValueChanged += (_, _) =>
+        {
+            if (_settingNavigationSliders || _source == null) return;
+            PreviewUnit();
+            if (!_unitSliderDragging) ScheduleUnitJump();
+        };
+        _unitSlider.DragCompleted += (_, _) =>
+        {
+            _unitSliderDragging = false;
+            _ = JumpToUnitAsync((int)Math.Round(_unitSlider.Value));
+        };
+        _fractionSlider.DragStarted += (_, _) =>
+        {
+            _fractionSliderDragging = true;
+            CancelNavigationJump();
+            PreviewFraction();
+        };
+        _fractionSlider.ValueChanged += (_, _) =>
+        {
+            if (_settingNavigationSliders || _source == null) return;
+            PreviewFraction();
+            if (!_fractionSliderDragging) ScheduleFractionJump();
+        };
+        _fractionSlider.DragCompleted += (_, _) =>
+        {
+            _fractionSliderDragging = false;
+            _ = JumpToFractionAsync(_fractionSlider.Value / 100);
+        };
+        var unitRow = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Auto),
+            new ColumnDefinition(GridLength.Star) }, ColumnSpacing = 8 };
+        unitRow.Add(_unitSliderLabel, 0, 0); unitRow.Add(_unitSlider, 1, 0);
+        _fractionRow.Add(new Label { Text = "Avance", FontSize = 12, TextColor = Colors.White,
+            VerticalOptions = LayoutOptions.Center }, 0, 0);
+        _fractionRow.Add(_fractionSlider, 1, 0);
+        var footer = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto),
+            new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto) },
+            ColumnDefinitions = { new ColumnDefinition(GridLength.Auto),
             new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
             Padding = new Thickness(8, 6), ColumnSpacing = 8 };
-        footer.Add(previous, 0, 0); footer.Add(_position, 1, 0); footer.Add(next, 2, 0);
+        footer.Add(unitRow, 0, 0); Grid.SetColumnSpan(unitRow, 3);
+        footer.Add(_fractionRow, 0, 1); Grid.SetColumnSpan(_fractionRow, 3);
+        footer.Add(previous, 0, 2); footer.Add(_position, 1, 2); footer.Add(next, 2, 2);
         var night = new Button { Text = "Noche" };
         night.Clicked += async (_, _) => await ChangeTextStyleAsync(p => p.TextNightMode = !p.TextNightMode);
         _smaller.Clicked += async (_, _) => await ChangeTextStyleAsync(p => p.TextFontPercent = Math.Max(70, p.TextFontPercent - 10));
@@ -156,6 +213,8 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
 
     protected override async void OnDisappearing()
     {
+        _loaded = false;
+        CancelNavigationJump();
         _progressTimer?.Stop();
         _selectionBar.Stop();
         _searchPanel.Hide();
@@ -163,7 +222,6 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         await PersistPositionAsync(force: true);
         _source?.Dispose();
         _source = null;
-        _loaded = false;
         base.OnDisappearing();
     }
 
@@ -184,32 +242,185 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         _larger.IsVisible = !chapter.FixedLayout;
         _family.IsVisible = !chapter.FixedLayout;
         _title.Text = _source.Title;
-        _position.Text = $"{chapter.Title} · {index + 1}/{_source.PageCount}" +
-            (chapter.FixedLayout ? " · diseño fijo" : "");
+        SyncNavigationUi(fraction);
         if (sameChapter && !reload)
         {
             _ready = false;
+            _fractionSlider.IsEnabled = false;
             await RestorePositionAsync(offset, fraction, fragment);
             await Task.Delay(150);
             await RestorePositionAsync(offset, fraction, fragment);
             _ready = true;
+            var position = await ReadPositionAsync();
+            SyncNavigationUi(position.Fraction);
             return;
         }
         _ready = false;
+        _fractionSlider.IsEnabled = false;
         _web.BackgroundColor = _preferences.TextNightMode ? Color.FromArgb("#121018") : Colors.White;
         _web.Source = new HtmlWebViewSource { Html = _source.BuildChapterHtml(index, _preferences) };
     }
 
+    private void SyncNavigationUi(double fraction)
+    {
+        if (_source == null || (uint)_chapterIndex >= _source.PageCount) return;
+        var chapter = _source.Chapters[_chapterIndex];
+        var percent = (int)Math.Round(Math.Clamp(fraction, 0, 1) * 100);
+        _settingNavigationSliders = true;
+        try
+        {
+            if (!_unitSliderDragging)
+            {
+                _unitSlider.Maximum = Math.Max(1, _source.PageCount);
+                _unitSlider.IsEnabled = _source.PageCount > 1;
+                _unitSlider.Value = _chapterIndex + 1;
+            }
+            if (!_fractionSliderDragging) _fractionSlider.Value = percent;
+            _unitSliderLabel.Text = chapter.FixedLayout ? "Página" : "Capítulo";
+            _fractionRow.IsVisible = !chapter.FixedLayout;
+            _fractionSlider.IsEnabled = !chapter.FixedLayout && _ready;
+        }
+        finally { _settingNavigationSliders = false; }
+        if (!_unitSliderDragging && !_fractionSliderDragging)
+            _position.Text = $"{chapter.Title} · {_chapterIndex + 1}/{_source.PageCount}" +
+                (chapter.FixedLayout ? " · diseño fijo" : $" · {percent}%");
+    }
+
+    private void PreviewUnit()
+    {
+        if (_source == null) return;
+        var target = Math.Clamp((int)Math.Round(_unitSlider.Value), 1, _source.PageCount);
+        var chapter = _source.Chapters[target - 1];
+        _position.Text = $"{chapter.Title} · {target}/{_source.PageCount}";
+    }
+
+    private void PreviewFraction()
+    {
+        if (_source == null) return;
+        _position.Text = $"{_source.Chapters[_chapterIndex].Title} · " +
+            $"{(int)Math.Round(_fractionSlider.Value)}% del capítulo";
+    }
+
+    private void CancelNavigationJump()
+    {
+        _navigationGeneration++;
+        try { _unitJumpDelay?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        try { _fractionJumpDelay?.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void ScheduleUnitJump()
+    {
+        try { _unitJumpDelay?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        var cancellation = new CancellationTokenSource();
+        _unitJumpDelay = cancellation;
+        _ = DebouncedUnitJumpAsync(cancellation);
+    }
+
+    private async Task DebouncedUnitJumpAsync(CancellationTokenSource cancellation)
+    {
+        try
+        {
+            await Task.Delay(400, cancellation.Token);
+            if (!_unitSliderDragging && !cancellation.IsCancellationRequested)
+                await JumpToUnitAsync((int)Math.Round(_unitSlider.Value));
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(_unitJumpDelay, cancellation)) _unitJumpDelay = null;
+            cancellation.Dispose();
+        }
+    }
+
+    private void ScheduleFractionJump()
+    {
+        try { _fractionJumpDelay?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        var cancellation = new CancellationTokenSource();
+        _fractionJumpDelay = cancellation;
+        _ = DebouncedFractionJumpAsync(cancellation);
+    }
+
+    private async Task DebouncedFractionJumpAsync(CancellationTokenSource cancellation)
+    {
+        try
+        {
+            await Task.Delay(400, cancellation.Token);
+            if (!_fractionSliderDragging && !cancellation.IsCancellationRequested)
+                await JumpToFractionAsync(_fractionSlider.Value / 100);
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(_fractionJumpDelay, cancellation)) _fractionJumpDelay = null;
+            cancellation.Dispose();
+        }
+    }
+
+    private async Task JumpToUnitAsync(int requestedUnit)
+    {
+        if (_source == null || !_loaded) return;
+        CancelNavigationJump();
+        var generation = _navigationGeneration;
+        var target = Math.Clamp(requestedUnit - 1, 0, _source.PageCount - 1);
+        if (target == _chapterIndex) { SyncNavigationUi(_book?.EpubScrollFraction ?? 0); return; }
+        try
+        {
+            await PersistPositionAsync(force: true);
+            if (generation != _navigationGeneration || !_loaded) return;
+            _pendingSearchHit = null;
+            await OpenChapterAsync(target);
+            if (generation == _navigationGeneration && _loaded && _chapterIndex == target)
+                await PersistChapterStartAsync();
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("No se pudo abrir el capítulo", ex.Message, "Cerrar");
+            SyncNavigationUi(_book?.EpubScrollFraction ?? 0);
+        }
+    }
+
+    private async Task JumpToFractionAsync(double fraction)
+    {
+        if (_source == null || !_loaded || !_ready || _source.Chapters[_chapterIndex].FixedLayout) return;
+        CancelNavigationJump();
+        var generation = _navigationGeneration;
+        var target = Math.Clamp(fraction, 0, 1).ToString(CultureInfo.InvariantCulture);
+        try
+        {
+            await _web.EvaluateJavaScriptAsync("(() => {const max=Math.max(0," +
+                "document.documentElement.scrollHeight-innerHeight,document.body.scrollHeight-innerHeight);" +
+                $"window.scrollTo(0,{target}*max);return true;}})()");
+            await Task.Delay(100);
+            if (generation != _navigationGeneration || !_loaded) return;
+            var position = await ReadPositionAsync();
+            if (generation != _navigationGeneration || !_loaded) return;
+            await PersistChapterStartAsync(position.Offset, position.Fraction);
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("No se pudo ir al pasaje", ex.Message, "Cerrar");
+            SyncNavigationUi(_book?.EpubScrollFraction ?? 0);
+        }
+    }
+
     private async void OnNavigated(object? sender, WebNavigatedEventArgs e)
     {
-        if (e.Result != WebNavigationResult.Success) return;
+        if (e.Result != WebNavigationResult.Success || !_loaded || _source == null) return;
         await Task.Delay(150);
+        if (!_loaded || _source == null) return;
         if (_source?.Chapters[_chapterIndex].FixedLayout == true)
             await ApplyFixedZoomAsync();
         await RestorePositionAsync(_pendingOffset, _pendingFraction, _pendingFragment);
         await Task.Delay(150);
+        if (!_loaded || _source == null) return;
         await RestorePositionAsync(_pendingOffset, _pendingFraction, _pendingFragment);
         _ready = true;
+        var position = await ReadPositionAsync();
+        SyncNavigationUi(position.Fraction);
         if (_pendingSearchHit is { } hit && hit.UnitIndex == _chapterIndex)
         {
             await TextWebInteraction.HighlightAsync(_web, hit.TextOffset, hit.Length);
@@ -236,9 +447,13 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
     private async Task NavigateToSearchHitAsync(DocumentSearchHit hit)
     {
         if (_source == null || (uint)hit.UnitIndex >= _source.PageCount) return;
+        CancelNavigationJump();
+        var generation = _navigationGeneration;
         await PersistPositionAsync(force: true);
+        if (generation != _navigationGeneration || !_loaded) return;
         _pendingSearchHit = hit;
         await OpenChapterAsync(hit.UnitIndex, hit.TextOffset);
+        if (generation != _navigationGeneration || !_loaded || _chapterIndex != hit.UnitIndex) return;
         await PersistChapterStartAsync(hit.TextOffset);
         if (_ready && _pendingSearchHit == hit)
         {
@@ -299,9 +514,13 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         if (_source == null) return;
         var target = _chapterIndex + step;
         if ((uint)target >= _source.PageCount) return;
+        CancelNavigationJump();
+        var generation = _navigationGeneration;
         await PersistPositionAsync(force: true);
+        if (generation != _navigationGeneration || !_loaded) return;
         await OpenChapterAsync(target);
-        await PersistChapterStartAsync();
+        if (generation == _navigationGeneration && _loaded && _chapterIndex == target)
+            await PersistChapterStartAsync();
     }
 
     private async Task PersistChapterStartAsync(int offset = 0, double fraction = 0)
@@ -317,6 +536,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         _lastSavedChapter = _chapterIndex;
         _lastSavedOffset = offset;
         _lastSavedFraction = fraction;
+        SyncNavigationUi(fraction);
     }
 
     private async Task<(int Offset, double Fraction)> ReadPositionAsync()
@@ -350,6 +570,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         {
             if (_source == null || _book == null) return;
             var (offset, fraction) = await ReadPositionAsync();
+            SyncNavigationUi(fraction);
             if (!force && _lastSavedChapter == _chapterIndex && _lastSavedOffset == offset &&
                 Math.Abs(_lastSavedFraction - fraction) < .002) return;
             var path = _source.Chapters[_chapterIndex].Path;
@@ -381,9 +602,13 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         var nav = items[position];
         var chapter = _source.Chapters.ToList().FindIndex(item => item.Path == nav.Path);
         if (chapter < 0) return;
+        CancelNavigationJump();
+        var generation = _navigationGeneration;
         await PersistPositionAsync(force: true);
+        if (generation != _navigationGeneration || !_loaded) return;
         await OpenChapterAsync(chapter, fragment: nav.Fragment);
-        await PersistChapterStartAsync();
+        if (generation == _navigationGeneration && _loaded && _chapterIndex == chapter)
+            await PersistChapterStartAsync();
     }
 
     private async void OnAddBookmarkClicked(object? sender, EventArgs e)
@@ -423,9 +648,13 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         if (_source == null) return;
         var chapterIndex = _source.Chapters.ToList().FindIndex(c => c.Path == target.SpinePath);
         if (chapterIndex < 0) return;
+        CancelNavigationJump();
+        var generation = _navigationGeneration;
         await PersistPositionAsync(force: true);
+        if (generation != _navigationGeneration || !_loaded) return;
         await OpenChapterAsync(chapterIndex, target.TextOffset, target.ScrollFraction);
-        await PersistChapterStartAsync(target.TextOffset, target.ScrollFraction);
+        if (generation == _navigationGeneration && _loaded && _chapterIndex == chapterIndex)
+            await PersistChapterStartAsync(target.TextOffset, target.ScrollFraction);
     }
 
     private async Task AddCommentAsync(TextWebInteraction.SelectionAnchor anchor)
@@ -461,7 +690,10 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         int? offset;
         try { offset = FragmentCommentAnchor.Locate(_source.ReadChapterText(chapter), note); }
         catch { offset = null; }
+        CancelNavigationJump();
+        var generation = _navigationGeneration;
         await PersistPositionAsync(force: true);
+        if (generation != _navigationGeneration || !_loaded) return;
         if (offset == null)
         {
             await OpenChapterAsync(chapter);
@@ -470,6 +702,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         }
         _pendingSearchHit = new DocumentSearchHit(chapter, offset.Value, note.AnchorText.Length, "");
         await OpenChapterAsync(chapter, offset.Value);
+        if (generation != _navigationGeneration || !_loaded || _chapterIndex != chapter) return;
         await PersistChapterStartAsync(offset.Value);
         if (_ready && _pendingSearchHit != null)
         {

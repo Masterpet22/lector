@@ -1,6 +1,6 @@
 # Plan de desarrollo · lectura PDF y EPUB
 
-**Estado general:** fases 1 y 2 completadas el 3 de diciembre de 2026 y fase 3 completada el 4 de diciembre de 2026; fases 4 a 6 pendientes. Implementar por fases en Android y Windows, con lectura local sin conexión y sin modificar los documentos originales. Orden recomendado: imágenes del PDF adaptable → OCR → herramientas de texto del PDF normal → navegación → tipografía → interfaz.
+**Estado general:** fases 1 y 2 completadas el 3 de diciembre de 2026 y fases 3 y 4 completadas el 4 de diciembre de 2026; fases 5 y 6 pendientes. Implementar por fases en Android y Windows, con lectura local sin conexión y sin modificar los documentos originales. Orden recomendado: imágenes del PDF adaptable → OCR → herramientas de texto del PDF normal → navegación → tipografía → interfaz.
 
 ## Punto de partida
 
@@ -54,13 +54,15 @@
 
 ## Fase 4 · Barra para navegar en PDF adaptable y EPUB
 
-**Estado:** pendiente.
+**Estado:** completada el 4 de diciembre de 2026.
 
 - Adaptar la barra del visor normal al PDF adaptable: rango de 1 al total de páginas, vista previa del número durante el arrastre y salto al soltar. Sincronizar con Anterior/Siguiente, búsqueda, marcadores, comentarios y retorno a «Página original».
 - Añadir al EPUB ajustable navegación por capítulo y avance dentro del capítulo, mostrando título y porcentaje. No presentar capítulos como páginas fijas: su paginación cambia con la tipografía. En EPUB fijo, navegar por las unidades del orden de lectura y conservar el zoom.
 - Evitar recargas por cada movimiento de la barra, cancelar saltos anteriores y guardar el pasaje al cerrar. Considerar pantalla estrecha, orientación horizontal y teclado.
 
 **Criterio de aceptación.** La barra permite llegar al principio, a un punto intermedio y al final; indicador y contenido coinciden. Al reabrir se recupera el pasaje y un documento grande responde durante el arrastre.
+
+**Implementación y verificación.** El PDF adaptable muestra una barra del 1 al total de páginas con vista previa del número; al soltar el control se extrae solo la página elegida. Los saltos anteriores se cancelan y la barra se sincroniza con Anterior/Siguiente, búsqueda, marcadores, comentarios y el regreso a la página original. En EPUB ajustable hay una barra para unidades del índice y otra para el porcentaje dentro del capítulo, con título y porcentaje visibles; el cambio de porcentaje desplaza el WebView sin reconstruir el capítulo. En EPUB fijo se muestra solo la barra de unidades y se conserva el zoom existente. Los saltos de teclado se agrupan con una breve espera y el pasaje se guarda al salir. En Windows, el PDF de 1304 páginas llegó al inicio, a la mitad y al final con indicador y contenido concordantes; el EPUB ajustable llegó al 49 % y recuperó el mismo pasaje al reabrir, y la barra cambió a la unidad fija. En Android, la variante de pruebas `app.nebulareader.pruebas` abrió un PDF de una página con la barra desactivada y un PDF de dos páginas: la barra saltó de la página escaneada 2/2 a la página ilustrada 1/2. En el EPUB de prueba, el avance llegó al 50 % y la barra de unidades abrió la página fija 2/2; los controles quedaron visibles en pantalla vertical. Pasan 193 pruebas automatizadas. Windows y Android ARM64 compilaron; Android terminó con 0 advertencias y 0 errores, y Windows solo mostró NU1801 al consultar nuget.org sin conexión.
 
 ## Fase 5 · Lista de fuentes y valores generales
 
