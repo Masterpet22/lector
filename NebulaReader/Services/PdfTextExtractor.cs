@@ -125,6 +125,23 @@ public sealed class PdfTextExtractor : IDisposable
         return new PdfTextPage(pageNumber, page.Width, page.Height, text, images);
     }
 
+    public PdfPageTextMap ExtractTextMap(int pageNumber)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (pageNumber < 1 || pageNumber > PageCount) throw new ArgumentOutOfRangeException(nameof(pageNumber));
+        var page = _document.GetPage(pageNumber);
+        var words = page.GetWords(NearestNeighbourWordExtractor.Instance).ToArray();
+        var blocks = DocstrumBoundingBoxes.Instance.GetBlocks(words);
+        var ordered = new UnsupervisedReadingOrderDetector(5,
+            UnsupervisedReadingOrderDetector.SpatialReasoningRules.ColumnWise,
+            useRenderingOrder: false).Get(blocks);
+        var mapped = ordered.SelectMany(block => block.TextLines)
+            .SelectMany(line => line.Words)
+            .Select(word => (word.Text, word.BoundingBox.Left, word.BoundingBox.Bottom,
+                word.BoundingBox.Right, word.BoundingBox.Top)).ToArray();
+        return new PdfPageTextMap(page.Width, page.Height, mapped);
+    }
+
     private static PdfTextElement MergeLines(IReadOnlyList<PdfTextElement> lines, int start, int end)
     {
         var slice = lines.Skip(start).Take(end - start + 1).ToArray();

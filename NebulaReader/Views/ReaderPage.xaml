@@ -12,6 +12,16 @@
         <!-- Contenedor del lienzo SkiaSharp (SKGLView en Android / SKCanvasView en Windows) -->
         <ContentView x:Name="CanvasHost" />
 
+        <Grid x:Name="PdfSearchHost" IsVisible="False" ZIndex="20" VerticalOptions="Start" Margin="8,72,8,0" />
+        <Grid x:Name="PdfNotesHost" IsVisible="False" ZIndex="20" Margin="16,76,16,92" />
+        <Border x:Name="PdfTextToolbar" IsVisible="False" ZIndex="10" VerticalOptions="End" HeightRequest="56"
+                Margin="12,0,12,145" Padding="8,5" BackgroundColor="{StaticResource HudOverlay}"
+                Stroke="{StaticResource SubtleBorder}" StrokeShape="RoundRectangle 14">
+            <ScrollView Orientation="Horizontal">
+                <HorizontalStackLayout x:Name="PdfTextButtons" Spacing="5" />
+            </ScrollView>
+        </Border>
+
         <ActivityIndicator IsRunning="{Binding IsBusy}"
                            IsVisible="{Binding IsBusy}"
                            Color="{StaticResource NeonPurpleBright}"
@@ -167,6 +177,8 @@
                             Command="{Binding CycleVisualFilterCommand}" />
                     <Button Text="Texto adaptable" Style="{StaticResource HudButton}"
                             IsVisible="{Binding IsPdfBook}" Clicked="OnAdaptivePdfClicked" />
+                    <Button Text="Buscar y seleccionar texto" Style="{StaticResource HudButton}"
+                            IsVisible="{Binding IsPdfBook}" Clicked="OnPdfTextToolsClicked" />
                     <Button Text="{Binding RotationLockLabel}" Style="{StaticResource HudButton}"
                             Command="{Binding ToggleRotationLockCommand}" />
                     <Button Text="Restablecer ajustes de este libro" ImageSource="nebula_reset_book.png"

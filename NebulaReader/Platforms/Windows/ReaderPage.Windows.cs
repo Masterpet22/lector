@@ -31,6 +31,7 @@ public partial class ReaderPage
     private static extern IntPtr DefSubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam);
 
     private bool _isPointerDragging;
+    private bool _pdfPointerSelecting;
     private Windows.Foundation.Point _lastDragDip;
     private UIElement? _attachedNativeElement;
     private UIElement? _attachedWindowRoot;
@@ -185,6 +186,36 @@ public partial class ReaderPage
         {
             e.Handled = true;
             return;
+        }
+        if (_pdfSelectionMode)
+        {
+            var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+                .HasFlag(CoreVirtualKeyStates.Down);
+            var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+                .HasFlag(CoreVirtualKeyStates.Down);
+            if (ctrl && e.Key == VirtualKey.C)
+            {
+                _ = CopyPdfSelectionAsync();
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == VirtualKey.Escape)
+            {
+                ExitPdfSelectionMode();
+                e.Handled = true;
+                return;
+            }
+            if (e.Key is VirtualKey.Left or VirtualKey.Right && _pdfTextMap is { Words.Count: > 0 } map)
+            {
+                var next = Math.Clamp((_pdfSelectionEnd < 0 ? 0 : _pdfSelectionEnd) +
+                    (e.Key == VirtualKey.Left ? -1 : 1), 0, map.Words.Count - 1);
+                if (!shift || _pdfSelectionStart < 0) _pdfSelectionStart = next;
+                _pdfSelectionEnd = next;
+                UpdatePdfTextButtons();
+                InvalidateCanvasSurface();
+                e.Handled = true;
+                return;
+            }
         }
         if (vm.IsReadingOptionsVisible)
         {
@@ -359,6 +390,15 @@ public partial class ReaderPage
 
         var point = e.GetCurrentPoint(element);
         if (!point.Properties.IsLeftButtonPressed) return;
+        if (_pdfSelectionMode)
+        {
+            var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+                .HasFlag(CoreVirtualKeyStates.Down);
+            _pdfPointerSelecting = SelectPdfWordAt((float)(point.Position.X * DipToPixelScale()),
+                (float)(point.Position.Y * DipToPixelScale()), shift);
+            if (_pdfPointerSelecting) { element.CapturePointer(e.Pointer); e.Handled = true; }
+            return;
+        }
 
         if (!CanPanContent() && !(ViewModel?.IsContinuousVertical ?? false))
         {
@@ -375,6 +415,14 @@ public partial class ReaderPage
     private void OnNativePointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (ViewModel?.IsReadingLocked == true) return;
+        if (_pdfPointerSelecting && sender is UIElement pdfElement)
+        {
+            var pdfPoint = e.GetCurrentPoint(pdfElement);
+            SelectPdfWordAt((float)(pdfPoint.Position.X * DipToPixelScale()),
+                (float)(pdfPoint.Position.Y * DipToPixelScale()), true);
+            e.Handled = true;
+            return;
+        }
         OnWindowPointerMoved(sender, e);
         if (!_isPointerDragging || sender is not UIElement element) return;
 
@@ -390,6 +438,13 @@ public partial class ReaderPage
 
     private void OnNativePointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_pdfPointerSelecting)
+        {
+            _pdfPointerSelecting = false;
+            if (sender is UIElement pdfElement) pdfElement.ReleasePointerCapture(e.Pointer);
+            e.Handled = true;
+            return;
+        }
         if (!_isPointerDragging) return;
 
         _isPointerDragging = false;

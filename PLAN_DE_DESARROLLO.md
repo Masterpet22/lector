@@ -1,11 +1,11 @@
 # Plan de desarrollo · lectura PDF y EPUB
 
-**Estado general:** fases 1 y 2 completadas el 3 de diciembre de 2026; fases 3 a 6 pendientes. Implementar por fases en Android y Windows, con lectura local sin conexión y sin modificar los documentos originales. Orden recomendado: imágenes del PDF adaptable → OCR → herramientas de texto del PDF normal → navegación → tipografía → interfaz.
+**Estado general:** fases 1 y 2 completadas el 3 de diciembre de 2026 y fase 3 completada el 4 de diciembre de 2026; fases 4 a 6 pendientes. Implementar por fases en Android y Windows, con lectura local sin conexión y sin modificar los documentos originales. Orden recomendado: imágenes del PDF adaptable → OCR → herramientas de texto del PDF normal → navegación → tipografía → interfaz.
 
 ## Punto de partida
 
 - El [PDF adaptable](NebulaReader/Views/PdfAdaptiveReaderPage.cs) ya ofrece búsqueda, selección, copia, compartir, comentarios, tema nocturno y tipografía. El [extractor](NebulaReader/Services/PdfTextExtractor.cs) obtiene imágenes y coordenadas con límites de memoria; el [HTML](NebulaReader/Services/PdfAdaptiveHtmlBuilder.cs) las ordena respecto a los bloques de texto. Las páginas sin texto muestran una representación acotada de la página completa como imagen.
-- El [PDF normal](NebulaReader/Views/ReaderPage.xaml) conserva el diseño y ya tiene zoom, marcadores, miniaturas y barra de páginas. Las herramientas de texto solo están en el modo adaptable.
+- El [PDF normal](NebulaReader/Views/ReaderPage.xaml) conserva el diseño, zoom, marcadores, miniaturas y barra de páginas. Desde la fase 3 ofrece también búsqueda, selección, copia, compartir y comentarios sobre texto nativo u OCR.
 - EPUB y PDF adaptable usan cabeceras y barras distintas del visor normal. «Fuente» recorre tres familias sin mostrarlas. La fuente y tamaño se guardan [por libro](NebulaReader/Models/BookReaderPreferences.cs), pero faltan valores tipográficos en los [ajustes generales](NebulaReader/Services/ReaderSettingsService.cs).
 - Para el PDF normal, las funciones de texto previstas son **buscar, seleccionar, copiar, compartir y comentar**. La tipografía de la página original no cambiará porque alteraría su maquetación. El OCR local aportará texto a páginas escaneadas; si no se ejecuta o falla, la página original seguirá visible.
 
@@ -39,7 +39,7 @@
 
 ## Fase 3 · Funciones de texto en el PDF normal
 
-**Estado:** pendiente.
+**Estado:** completada el 4 de diciembre de 2026.
 
 - Reutilizar la búsqueda local incremental sobre la capa de texto PDF y los resultados OCR disponibles para mostrar contexto y saltar a coincidencias resaltadas en la página original, con cancelación y límite de resultados. Permitir iniciar OCR de las páginas aún no reconocidas cuando una búsqueda deba abarcar un PDF escaneado.
 - Alinear una capa de texto seleccionable con las coordenadas PDF mientras se ajusta, amplía, desplaza o gira la página. Permitir pulsación y tiradores en Android, ratón y teclado en Windows, sin interferir con los gestos de página cuando no hay selección.
@@ -47,6 +47,10 @@
 - Si una página carece de capa de texto y de OCR, ofrecer «Reconocer texto» y mantener zoom, marcadores y lectura visual. No aplicar cambios de fuente a la página original.
 
 **Criterio de aceptación.** Se puede buscar, seleccionar varias líneas, copiar, compartir y comentar directamente en un PDF con capa de texto o con OCR completado. Coincidencias y comentarios permanecen alineados tras zoom, giro y desplazamiento. Un PDF escaneado sigue siendo legible antes y después de reconocer su texto.
+
+**Implementación y verificación.** La página normal extrae palabras y rectángulos en coordenadas PDF y reutiliza los resultados OCR en caché. La búsqueda local recorre una página a la vez, presenta contexto y progreso, admite cancelación y limita los resultados a 200; «OCR documento» permite reconocer páginas escaneadas pendientes. La selección por arrastre y tiradores en Android, y por ratón o teclado en Windows, usa la misma transformación que dibuja la página. Copiar, Compartir y Comentar usan el fragmento seleccionado; los comentarios se guardan con su anclaje y se resaltan en la página original. Si falta texto se ofrece «Reconocer texto» sin ocultar la imagen ni alterar la fuente del PDF. La barra de herramientas y los paneles de búsqueda y notas quedan por delante de las barras de navegación.
+
+**Pruebas.** Pasan 193 pruebas automatizadas. La aplicación compiló para Windows y Android ARM64; la compilación Android terminó sin advertencias y la de Windows solo mostró la advertencia NU1801 por no poder consultar nuget.org. En Windows, con «El Señor de los Anillos», la búsqueda incremental encontró y resaltó «Mordor»; la selección de varias líneas quedó alineada, se verificó el texto copiado al pegarlo, se abrió el panel Compartir y se guardó, visualizó y eliminó un comentario de prueba. En el teléfono, la variante de pruebas reconoció el PDF escaneado en español: se buscó «capitulo», se seleccionaron dos líneas, se copió su texto y se guardó y eliminó un comentario con resaltado. Tras el ajuste final de capas, se reinstaló la APK de pruebas y se comprobó otra vez la legibilidad del escaneo, la selección de dos líneas y la barra de herramientas.
 
 ## Fase 4 · Barra para navegar en PDF adaptable y EPUB
 

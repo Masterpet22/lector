@@ -76,6 +76,7 @@
     <Compile Include="..\NebulaReader\Services\EpubBookSource.cs" Link="Core\EpubBookSource.cs" />
     <Compile Include="..\NebulaReader\Services\ReadingTextStyle.cs" Link="Core\ReadingTextStyle.cs" />
     <Compile Include="..\NebulaReader\Services\PdfTextExtractor.cs" Link="Core\PdfTextExtractor.cs" />
+    <Compile Include="..\NebulaReader\Services\PdfPageTextMap.cs" Link="Core\PdfPageTextMap.cs" />
     <Compile Include="..\NebulaReader\Services\PdfOcrModels.cs" Link="Core\PdfOcrModels.cs" />
     <Compile Include="..\NebulaReader\Services\PdfOcrCache.cs" Link="Core\PdfOcrCache.cs" />
     <Compile Include="..\NebulaReader\Services\PdfAdaptiveHtmlBuilder.cs" Link="Core\PdfAdaptiveHtmlBuilder.cs" />

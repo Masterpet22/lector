@@ -4,17 +4,53 @@ namespace NebulaReader.Views;
 
 public partial class ReaderPage
 {
+    private Android.Views.View? _pdfTouchView;
+    private bool _pdfTouchSelecting;
     private ChoreographerFrameCallback? _vsyncCallback;
     private bool _vsyncRunning;
 
     private partial void AttachPlatformInput(View surfaceView)
     {
-        // En Android los gestos táctiles se gestionan vía MAUI GestureRecognizers sobre la vista OpenGL ES.
+        if (surfaceView.Handler?.PlatformView is Android.Views.View native &&
+            !ReferenceEquals(_pdfTouchView, native))
+        {
+            _pdfTouchView = native;
+            native.Touch += OnPdfNativeTouch;
+        }
+    }
+
+    private void OnPdfNativeTouch(object? sender, Android.Views.View.TouchEventArgs e)
+    {
+        if (!_pdfSelectionMode || e.Event == null || ViewModel?.IsReadingLocked == true) return;
+        var motion = e.Event;
+        if (motion.PointerCount > 1) { _pdfTouchSelecting = false; return; }
+        switch (motion.ActionMasked)
+        {
+            case Android.Views.MotionEventActions.Down:
+                _pdfTouchSelecting = SelectPdfWordAt(motion.GetX(), motion.GetY(), false);
+                e.Handled = _pdfTouchSelecting;
+                break;
+            case Android.Views.MotionEventActions.Move:
+                if (_pdfTouchSelecting)
+                {
+                    SelectPdfWordAt(motion.GetX(), motion.GetY(), true);
+                    e.Handled = true;
+                }
+                break;
+            case Android.Views.MotionEventActions.Up:
+            case Android.Views.MotionEventActions.Cancel:
+                e.Handled = _pdfTouchSelecting;
+                _pdfTouchSelecting = false;
+                break;
+        }
     }
 
     private partial void DetachPlatformInput()
     {
         StopVSyncLoop();
+        if (_pdfTouchView != null) _pdfTouchView.Touch -= OnPdfNativeTouch;
+        _pdfTouchView = null;
+        _pdfTouchSelecting = false;
     }
 
     private partial void StartVSyncLoop()

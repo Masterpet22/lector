@@ -141,7 +141,7 @@ public partial class ReaderPage : ContentPage
         return true;
     }
 
-    public ReaderPage(ReaderViewModel viewModel)
+    public ReaderPage(ReaderViewModel viewModel, ILibraryDatabase database, PdfOcrService ocr)
     {
         InitializeComponent();
 #if ANDROID
@@ -150,6 +150,7 @@ public partial class ReaderPage : ContentPage
         BookmarksPanel.SafeAreaEdges = Microsoft.Maui.SafeAreaEdges.None;
 #endif
         ConfigureSurfaceView();
+        InitializePdfText(database, ocr);
         BindingContext = viewModel;
         viewModel.PageContentReady += OnPageContentReady;
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
@@ -282,6 +283,8 @@ public partial class ReaderPage : ContentPage
             _activeContentBounds = SKRect.Empty;
             InvalidateCanvasSurface();
         }
+        if (e.PropertyName is nameof(ReaderViewModel.CurrentPageIndex) or nameof(ReaderViewModel.CurrentBook))
+            MainThread.BeginInvokeOnMainThread(async () => await RefreshPdfTextPageAsync());
     }
 
     protected override void OnAppearing()
@@ -303,6 +306,7 @@ public partial class ReaderPage : ContentPage
         SyncSliderFromViewModel();
         InvalidateCanvasSurface();
         ScheduleHudHide();
+        _ = RefreshPdfTextPageAsync();
     }
 
     private void RevealHud()
@@ -595,6 +599,7 @@ public partial class ReaderPage : ContentPage
             _activeContentBounds = dest;
             DrawSurfaceBitmapOrImage(canvas, image, bitmap, dest, paint);
             DrawOcrHighlight(canvas, pageIndex, dest);
+            DrawPdfTextOverlays(canvas, pageIndex, dest);
         }))
         {
             var fallbackRect = CalculateFittedRect(1000f, 1000f * vm.GetExpectedAspectRatio(pageIndex), 0, 0, canvasWidth, canvasHeight, vm.PageFitMode);
@@ -647,6 +652,7 @@ public partial class ReaderPage : ContentPage
             result = CalculateSpreadHalfRect(bitmap.Width, bitmap.Height, slotX, slotWidth, canvasHeight, vm.PageFitMode, alignRightToSpine);
             DrawSurfaceBitmapOrImage(canvas, image, bitmap, result, paint);
             DrawOcrHighlight(canvas, pageIndex, result);
+            DrawPdfTextOverlays(canvas, pageIndex, result);
         }))
         {
             result = CalculateSpreadHalfRect(1000f, 1000f * vm.GetExpectedAspectRatio(pageIndex), slotX, slotWidth, canvasHeight, vm.PageFitMode, alignRightToSpine);
@@ -764,6 +770,8 @@ public partial class ReaderPage : ContentPage
                         new SKRect(x, currentY, x + currentSlotWidth, currentY + currentSlotHeight),
                         paint);
                     DrawOcrHighlight(canvas, pageIdx,
+                        new SKRect(x, currentY, x + currentSlotWidth, currentY + currentSlotHeight));
+                    DrawPdfTextOverlays(canvas, pageIdx,
                         new SKRect(x, currentY, x + currentSlotWidth, currentY + currentSlotHeight));
                 });
 
@@ -1258,6 +1266,7 @@ public partial class ReaderPage : ContentPage
 
     private void OnPanUpdated(object? sender, PanUpdatedEventArgs e)
     {
+        if (_pdfSelectionMode) return;
         var vm = ViewModel;
         if (vm == null || vm.IsReadingLocked) return;
 
@@ -1378,6 +1387,7 @@ public partial class ReaderPage : ContentPage
 
     private void OnDoubleTapped(object? sender, TappedEventArgs e)
     {
+        if (_pdfSelectionMode) return;
         var vm = ViewModel;
         if (vm?.IsReadingLocked == true) return;
         var canvasWidth = CanvasPixelWidth;
@@ -1415,6 +1425,7 @@ public partial class ReaderPage : ContentPage
 
     private void OnSingleTapped(object? sender, TappedEventArgs e)
     {
+        if (_pdfSelectionMode) return;
         var vm = ViewModel;
         if (vm == null || vm.IsReadingLocked || _readerSurfaceView.Width <= 0) return;
 
@@ -1574,6 +1585,9 @@ public partial class ReaderPage : ContentPage
 
     protected override bool OnBackButtonPressed()
     {
+        if (_pdfSearchPanel?.IsVisible == true) { _pdfSearchPanel.Hide(); PdfSearchHost.IsVisible = false; return true; }
+        if (_pdfNotesPanel?.IsVisible == true) { _pdfNotesPanel.Hide(); PdfNotesHost.IsVisible = false; return true; }
+        if (_pdfSelectionMode) { ExitPdfSelectionMode(); return true; }
         if (ViewModel is not { } vm) return base.OnBackButtonPressed();
         if (vm.IsReadingLocked) return true;
         if (vm.IsReadingOptionsVisible)
@@ -1626,6 +1640,7 @@ public partial class ReaderPage : ContentPage
 
     private void StopTransientActivities()
     {
+        StopPdfTextActivities();
         _unlockButtonHideCts?.Cancel();
         _unlockButtonHideCts?.Dispose();
         _unlockButtonHideCts = null;
