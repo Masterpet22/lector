@@ -1,0 +1,27 @@
+name = "nebula-play-integrity"
+main = "src/index.mjs"
+compatibility_date = "2026-04-01"
+
+[vars]
+# Configuración pública (SIN secretos ni claves privadas).
+EXPECTED_PACKAGE_NAME = "app.nebulareader.mobile"
+# Huellas SHA-256 oficiales de Google Play App Signing (Base64Url sin padding):
+# 1) Clave activa clásica, 2) Clave activa poscuántica beta, 3) Clave anterior de transición.
+ALLOWED_CERT_DIGESTS = "o1QyzDF0tMMoYiHq0y6i0Dx6WstwBvRZ6aeUG2oD3Rg,GpgQ9ItPIfakXCoHfTzdY_iwIa-NcCRPb68tTU4u2lw,FTqXHL_advc-pF24QhkbPEEo3AmfGxmzCYAx6cM-64s"
+MAX_TOKEN_AGE_MS = "120000"
+MAX_FUTURE_SKEW_MS = "30000"
+OFFLINE_GRACE_DAYS = "7"
+RATE_LIMIT_IP_MAX = "30"
+RATE_LIMIT_DEVICE_MAX = "15"
+RATE_LIMIT_WINDOW_MS = "60000"
+VERDICT_KEY_ID = "nebula-v1"
+
+# Secretos cifrados (cargar SOLO en Cloudflare Dashboard o `wrangler secret put`, nunca en este archivo):
+# - GOOGLE_SERVICE_ACCOUNT_EMAIL (o GOOGLE_SERVICE_ACCOUNT_JSON completo)
+# - GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY (si no se usa GOOGLE_SERVICE_ACCOUNT_JSON)
+# - VERDICT_SIGNING_PRIVATE_KEY_JWK
+
+# Almacenamiento distribuido en Workers KV (plan gratuito \$0: 100,000 lecturas/día) para anti-replay y rate limiting entre nodos.
+[[kv_namespaces]]
+binding = "INTEGRITY_STATE_KV"
+id = "752f4fdf4c014f6b92b59776e6cc56d3"

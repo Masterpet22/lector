@@ -18,3 +18,14 @@ TestResults/
 /artifacts/
 __pycache__/
 
+# Secretos, claves de firma y credenciales de Google Cloud (nunca versionar)
+*.keystore
+*.jks
+*service-account*.json
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+.wrangler/
+/secrets/
+
