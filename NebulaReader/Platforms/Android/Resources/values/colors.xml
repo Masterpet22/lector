@@ -3,4 +3,9 @@
     <color name="colorPrimary">#B026FF</color>
     <color name="colorPrimaryDark">#08070E</color>
     <color name="colorAccent">#D884FF</color>
+    <color name="nebulaBgCanvas">#08070E</color>
+    <color name="nebulaSurface1">#12101E</color>
+    <color name="nebulaSurface2">#1C1830</color>
+    <color name="nebulaTextPrimary">#F5F3FF</color>
+    <color name="nebulaTextSecondary">#C8BFE6</color>
 </resources>

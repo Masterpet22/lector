@@ -64,6 +64,9 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 EpubBookmarks = book.Format == BookFormat.Epub
                     ? (await _database.GetEpubBookmarksAsync(book.Id, ct).ConfigureAwait(false)).ToList() : [],
                 FragmentComments = (await _database.GetFragmentCommentsAsync(book.Id, ct).ConfigureAwait(false)).ToList(),
+                TextHighlights = (await _database.GetTextHighlightsAsync(book.Id, ct).ConfigureAwait(false)).ToList(),
+                PdfDrawings = book.Format == BookFormat.Pdf
+                    ? (await _database.GetPdfDrawingsAsync(book.Id, ct).ConfigureAwait(false)).ToList() : [],
                 Status = book.Status,
                 AddedAtUtc = book.AddedAtUtc,
                 LastReadAtUtc = book.LastReadAtUtc,
@@ -136,6 +139,7 @@ public sealed class LibraryBackupService : ILibraryBackupService
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var allNoteIds = new HashSet<string>(StringComparer.Ordinal);
+        var allHighlightIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var book in backup.Books)
         {
             if (book == null || string.IsNullOrWhiteSpace(book.Id) || book.Id.Length > 128 ||
@@ -150,6 +154,8 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 book.PdfTextOffset < 0 || !double.IsFinite(book.PdfScrollFraction) ||
                 book.PdfScrollFraction is < 0 or > 1 ||
                 book.FragmentComments == null ||
+                book.TextHighlights == null ||
+                book.PdfDrawings == null ||
                 (book.EpubSpinePath != null && book.EpubSpinePath.Length > 1024))
                 throw new InvalidDataException("El respaldo contiene un documento inválido o duplicado.");
 
@@ -184,6 +190,40 @@ public sealed class LibraryBackupService : ILibraryBackupService
                         !double.IsFinite(note.PdfRight) || !double.IsFinite(note.PdfTop) ||
                         note.PdfRight < note.PdfLeft || note.PdfTop < note.PdfBottom)))
                     throw new InvalidDataException($"Comentario inválido en '{book.Title}'.");
+
+            var highlightIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var hl in book.TextHighlights)
+                if (hl == null || string.IsNullOrWhiteSpace(hl.Id) || hl.Id.Length > 128 ||
+                    !highlightIds.Add(hl.Id) || !allHighlightIds.Add(hl.Id) ||
+                    hl.BookId != book.Id || hl.Format != book.Format ||
+                    hl.Format is not (BookFormat.Epub or BookFormat.Pdf) ||
+                    string.IsNullOrWhiteSpace(hl.Quote) || hl.Quote.Length > 20000 ||
+                    string.IsNullOrWhiteSpace(hl.AnchorText) || hl.AnchorText.Length > 20000 ||
+                    hl.Prefix == null || hl.Suffix == null ||
+                    hl.Prefix.Length > 128 || hl.Suffix.Length > 128 ||
+                    !HighlightColors.IsValid(hl.ColorKey) ||
+                    hl.TextOffset < 0 ||
+                    (hl.Format == BookFormat.Epub && (string.IsNullOrWhiteSpace(hl.SpinePath) ||
+                        hl.SpinePath.Length > 1024)) ||
+                    (hl.Format == BookFormat.Pdf && (hl.PageNumber < 1 ||
+                        (book.TotalPages > 0 && hl.PageNumber > book.TotalPages) ||
+                        !double.IsFinite(hl.PdfLeft) || !double.IsFinite(hl.PdfBottom) ||
+                        !double.IsFinite(hl.PdfRight) || !double.IsFinite(hl.PdfTop) ||
+                        hl.PdfRight < hl.PdfLeft || hl.PdfTop < hl.PdfBottom ||
+                        !HighlightColors.IsValidPdfRectsJson(hl.PdfRectsJson))))
+                    throw new InvalidDataException($"Resaltado inválido en '{book.Title}'.");
+
+            var drawingPages = new HashSet<int>();
+            foreach (var drawing in book.PdfDrawings)
+                if (drawing == null || book.Format != BookFormat.Pdf ||
+                    drawing.BookId != book.Id || drawing.PageNumber < 1 ||
+                    (book.TotalPages > 0 && drawing.PageNumber > book.TotalPages) ||
+                    !drawingPages.Add(drawing.PageNumber) ||
+                    !double.IsFinite(drawing.PageWidth) || drawing.PageWidth <= 0 ||
+                    !double.IsFinite(drawing.PageHeight) || drawing.PageHeight <= 0 ||
+                    !PdfDrawingEngine.IsValidStrokesJson(drawing.StrokesJson, out var parsedCount) ||
+                    parsedCount == 0)
+                    throw new InvalidDataException($"Dibujo inválido en '{book.Title}'.");
 
             if (book.Preferences is { } preferences &&
                 (preferences.BookId != book.Id || !Enum.IsDefined(preferences.LayoutMode) ||

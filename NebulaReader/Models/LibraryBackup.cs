@@ -44,6 +44,8 @@ public sealed class BackupBook
     public double PdfScrollFraction { get; set; }
     public List<EpubBookmark> EpubBookmarks { get; set; } = [];
     public List<FragmentComment> FragmentComments { get; set; } = [];
+    public List<TextHighlight> TextHighlights { get; set; } = [];
+    public List<PdfPageDrawing> PdfDrawings { get; set; } = [];
     public ReadingStatus Status { get; set; }
     public DateTime AddedAtUtc { get; set; }
     public DateTime? LastReadAtUtc { get; set; }

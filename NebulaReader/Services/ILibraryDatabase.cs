@@ -21,6 +21,13 @@ public interface ILibraryDatabase
     Task<IReadOnlyList<FragmentComment>> GetFragmentCommentsAsync(string bookId, CancellationToken ct = default);
     Task SaveFragmentCommentAsync(FragmentComment comment, CancellationToken ct = default);
     Task DeleteFragmentCommentAsync(string bookId, string commentId, CancellationToken ct = default);
+    Task<IReadOnlyList<TextHighlight>> GetTextHighlightsAsync(string bookId, CancellationToken ct = default);
+    Task SaveTextHighlightAsync(TextHighlight highlight, CancellationToken ct = default);
+    Task DeleteTextHighlightAsync(string bookId, string highlightId, CancellationToken ct = default);
+    Task<IReadOnlyList<PdfPageDrawing>> GetPdfDrawingsAsync(string bookId, CancellationToken ct = default);
+    Task<PdfPageDrawing?> GetPdfPageDrawingAsync(string bookId, int pageNumber, CancellationToken ct = default);
+    Task SavePdfPageDrawingAsync(PdfPageDrawing drawing, CancellationToken ct = default);
+    Task DeletePdfPageDrawingAsync(string bookId, int pageNumber, CancellationToken ct = default);
     Task<BookReaderPreferences?> GetReaderPreferencesAsync(string bookId, CancellationToken ct = default);
     Task SaveReaderPreferencesAsync(BookReaderPreferences preferences, CancellationToken ct = default);
     Task DeleteReaderPreferencesAsync(string bookId, CancellationToken ct = default);

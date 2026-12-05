@@ -1,10 +1,42 @@
-﻿<maui:MauiWinUIApplication
+<maui:MauiWinUIApplication
     x:Class="NebulaReader.WinUI.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:maui="using:Microsoft.Maui"
-    xmlns:local="using:NebulaReader.WinUI">
+    xmlns:local="using:NebulaReader.WinUI"
+    RequestedTheme="Dark">
     <maui:MauiWinUIApplication.Resources>
+        <!-- Tema oscuro y acento Nebula para controles y ventanas emergentes de WinUI. -->
+        <Color x:Key="SystemAccentColor">#B026FF</Color>
+        <Color x:Key="SystemAccentColorLight1">#C65EFF</Color>
+        <Color x:Key="SystemAccentColorLight2">#D884FF</Color>
+        <Color x:Key="SystemAccentColorLight3">#E9B5FF</Color>
+        <Color x:Key="SystemAccentColorDark1">#7C3AED</Color>
+        <Color x:Key="SystemAccentColorDark2">#5B21B6</Color>
+        <Color x:Key="SystemAccentColorDark3">#3B1478</Color>
+
+        <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#B026FF" />
+        <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#C65EFF" />
+        <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#7C3AED" />
+        <SolidColorBrush x:Key="FocusVisualPrimaryBrush" Color="#D884FF" />
+        <SolidColorBrush x:Key="SystemControlFocusVisualPrimaryBrush" Color="#D884FF" />
+        <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#D884FF" />
+
+        <!-- Desplegables (Picker / ComboBox) y diálogos WinUI en tema oscuro Nebula. -->
+        <SolidColorBrush x:Key="ComboBoxBackground" Color="#1C1830" />
+        <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#272142" />
+        <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#272142" />
+        <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#3A2F5E" />
+        <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#D884FF" />
+        <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#12101E" />
+        <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#9D4EDD" />
+        <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="#272142" />
+        <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#351C59" />
+        <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#48257A" />
+        <SolidColorBrush x:Key="ContentDialogBackground" Color="#12101E" />
+        <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="#12101E" />
+        <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="#9D4EDD" />
+
         <!-- Barras de desplazamiento de WinUI: riel oscuro y pulgar morado. -->
         <SolidColorBrush x:Key="ScrollBarThumbFill" Color="#B026FF" />
         <SolidColorBrush x:Key="ScrollBarThumbFillPointerOver" Color="#D884FF" />

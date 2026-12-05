@@ -1,8 +1,20 @@
+using Microsoft.Maui.ApplicationModel.DataTransfer;
 using NebulaReader.Models;
 using NebulaReader.Services;
 using SkiaSharp;
 
 namespace NebulaReader.Views;
+
+internal enum PdfSelectionKeyAction
+{
+    Copy,
+    Clear,
+    Search,
+    Left,
+    Right,
+    Up,
+    Down
+}
 
 public partial class ReaderPage
 {
@@ -11,25 +23,41 @@ public partial class ReaderPage
     private readonly PdfOcrCache _pdfOcrCache = new(Path.Combine(FileSystem.CacheDirectory, "pdf_ocr"));
     private DocumentSearchPanel? _pdfSearchPanel;
     private ReaderNotesPanel? _pdfNotesPanel;
-    private Label? _pdfTextStatus;
-    private Button? _pdfSelectButton;
-    private Button? _pdfRecognizeButton;
-    private Button? _pdfCopyButton;
-    private Button? _pdfShareButton;
-    private Button? _pdfCommentButton;
-    private Button? _pdfCancelOcrButton;
     private PdfPageTextMap? _pdfTextMap;
     private bool _pdfHasCachedRecognition;
     private FragmentComment[] _pdfComments = [];
+    private List<TextHighlight> _pdfHighlights = [];
+    private IReadOnlyList<PdfDocumentLink> _pdfLinks = [];
+    private TextHighlight? _activeEditHighlight;
+    private string _lastHighlightColorKey = HighlightColors.DefaultKey;
+    private readonly Dictionary<string, Button> _pdfColorSwatches = new(StringComparer.Ordinal);
+    private Button? _pdfRemoveHighlightButton;
     private DocumentSearchHit? _pdfSearchHit;
     private SKRect _pdfCurrentRect;
-    private bool _pdfSelectionMode;
     private int _pdfSelectionStart = -1;
     private int _pdfSelectionEnd = -1;
+    private bool _pdfSelectionDragging;
+    private DateTime _pdfSelectionDragEndedUtc;
     private int _pdfTextGeneration;
     private string? _pdfDocumentHash;
     private string? _pdfHashBookId;
     private CancellationTokenSource? _pdfOcrCancellation;
+    private string _pdfOcrLanguage = OcrLanguageCatalog.DefaultCode;
+    private string? _pdfTransientStatusMessage;
+    private CancellationTokenSource? _pdfStatusHideCts;
+    private (float Left, float Top, float Right, float Bottom) _lastMenuAnchorPx;
+    private bool _menuRepositionQueued;
+#if WINDOWS
+    private bool _windowsOverlaySyncQueued;
+    private int _windowsOverlayRevision;
+    private string? _lastWindowsOverlayKey;
+#endif
+
+    internal bool HasPdfSelection => _pdfSelectionStart >= 0 && _pdfSelectionEnd >= 0 && _pdfTextMap != null;
+    internal bool HasActivePdfHighlightEdit => _activeEditHighlight != null;
+    internal bool IsPdfSelectionDragging => _pdfSelectionDragging;
+    internal bool IsPdfAuxiliaryPanelOpen =>
+        _pdfSearchPanel?.IsVisible == true || _pdfNotesPanel?.IsVisible == true;
 
     private void InitializePdfText(ILibraryDatabase database, PdfOcrService ocr)
     {
@@ -41,7 +69,10 @@ public partial class ReaderPage
         _pdfSearchPanel.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(VisualElement.IsVisible))
+            {
                 PdfSearchHost.IsVisible = _pdfSearchPanel.IsVisible;
+                if (_pdfSearchPanel.IsVisible) ClearPdfSelection();
+            }
         };
         _pdfNotesPanel = new ReaderNotesPanel(database, this, () => ViewModel?.CurrentBook?.Id,
             async () => ViewModel?.CurrentBook is { } book
@@ -49,49 +80,152 @@ public partial class ReaderPage
                     .Select(page => new ReaderNoteBookmark($"Página {page}", null, page, 0, 0)).ToArray()
                 : [],
             async bookmark => await NavigatePdfPageAsync(bookmark.PageNumber),
-            OpenPdfCommentAsync, note => $"Página {note.PageNumber}");
+            OpenPdfCommentAsync, note => $"Página {note.PageNumber}",
+            OpenPdfHighlightAsync, hl => $"Página {hl.PageNumber}",
+            async () =>
+            {
+                await RefreshPdfTextPageAsync();
+                await ReloadVisiblePdfDrawingsAsync();
+            },
+            OpenPdfDrawingPageAsync,
+            showDrawingsTab: true);
         PdfNotesHost.Add(_pdfNotesPanel);
         _pdfNotesPanel.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(VisualElement.IsVisible))
             {
                 PdfNotesHost.IsVisible = _pdfNotesPanel.IsVisible;
-                if (!_pdfNotesPanel.IsVisible) _ = RefreshPdfTextPageAsync();
+                if (_pdfNotesPanel.IsVisible) ClearPdfSelection();
+                else _ = RefreshPdfTextPageAsync();
             }
         };
 
-        Button Add(string text, EventHandler action)
+        Button AddContextAction(string text, string icon, EventHandler action, string? description = null)
         {
-            var button = new Button { Text = text, FontSize = 12, Padding = new Thickness(9, 4),
-                MinimumWidthRequest = 40, HeightRequest = 40 };
+            var button = new Button
+            {
+                Text = text,
+                ImageSource = icon,
+                ContentLayout = new Button.ButtonContentLayout(Button.ButtonContentLayout.ImagePosition.Left, 4),
+                FontSize = 11.5,
+                Padding = new Thickness(7, 4),
+                MinimumWidthRequest = 40,
+                HeightRequest = 38,
+                MinimumHeightRequest = 38,
+                CornerRadius = 10,
+                BackgroundColor = Color.FromArgb("#211C35"),
+                BorderColor = Color.FromArgb("#3A2F5E"),
+                BorderWidth = 1,
+                TextColor = Colors.White
+            };
+            var desc = description ?? text;
+            SemanticProperties.SetDescription(button, desc);
+            ToolTipProperties.SetText(button, desc);
             button.Clicked += action;
-            PdfTextButtons.Children.Add(button);
+            PdfSelectionButtons.Children.Add(button);
             return button;
         }
-        Add("Buscar", (_, _) => { _pdfSearchPanel.Show(); PdfSearchHost.IsVisible = true; });
-        _pdfSelectButton = Add("Seleccionar", (_, _) => TogglePdfSelectionMode());
-        _pdfRecognizeButton = Add("Reconocer texto", async (_, _) => await RecognizePdfAsync(false));
-        Add("OCR documento", async (_, _) => await RecognizePdfAsync(true));
-        _pdfCancelOcrButton = Add("Cancelar OCR", (_, _) => _pdfOcrCancellation?.Cancel());
-        Add("Notas", async (_, _) => { PdfNotesHost.IsVisible = true; await _pdfNotesPanel.ShowAsync(true); });
-        _pdfCopyButton = Add("Copiar", async (_, _) => await CopyPdfSelectionAsync());
-        _pdfShareButton = Add("Compartir", async (_, _) => await SharePdfSelectionAsync());
-        _pdfCommentButton = Add("Comentar", async (_, _) => await CommentPdfSelectionAsync());
-        Add("Cerrar", (_, _) => { ExitPdfSelectionMode(); PdfTextToolbar.IsVisible = false; });
-        _pdfTextStatus = new Label { TextColor = Colors.White, FontSize = 12, IsVisible = false,
-            HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.End,
-            Margin = new Thickness(12, 0, 12, 190), BackgroundColor = Color.FromArgb("#211E2A") };
-        ((Grid)Content).Add(_pdfTextStatus);
-        UpdatePdfTextButtons();
+
+        AddContextAction("Copiar", "nebula_copy.png", async (_, _) => await CopyPdfSelectionAsync());
+        AddContextAction("Compartir", "nebula_share.png", async (_, _) => await SharePdfSelectionAsync(), "Compartir texto");
+        AddContextAction("Comentar", "nebula_comment.png", async (_, _) => await CommentPdfSelectionAsync());
+        AddContextAction("Resaltar", "nebula_highlight.png", (_, _) => TogglePdfHighlightPalette());
+
+        foreach (var option in HighlightColors.Palette)
+        {
+            var colorOption = option;
+            var swatch = new Button
+            {
+                WidthRequest = 30,
+                HeightRequest = 30,
+                MinimumWidthRequest = 30,
+                MinimumHeightRequest = 30,
+                CornerRadius = 15,
+                Padding = 0,
+                BackgroundColor = Color.FromArgb(colorOption.SwatchHex),
+                BorderColor = Color.FromArgb("#3A2F5E"),
+                BorderWidth = 1.5
+            };
+            SemanticProperties.SetDescription(swatch, $"Resaltar en {colorOption.Label}");
+            swatch.Clicked += async (_, _) => await ApplyPdfHighlightColorAsync(colorOption.Key);
+            _pdfColorSwatches[colorOption.Key] = swatch;
+            PdfHighlightPaletteRow.Children.Add(swatch);
+        }
+
+        _pdfRemoveHighlightButton = new Button
+        {
+            Text = "Quitar",
+            ImageSource = "nebula_trash.png",
+            ContentLayout = new Button.ButtonContentLayout(Button.ButtonContentLayout.ImagePosition.Left, 4),
+            FontSize = 12,
+            Padding = new Thickness(9, 2),
+            MinimumWidthRequest = 40,
+            HeightRequest = 32,
+            MinimumHeightRequest = 32,
+            CornerRadius = 10,
+            BackgroundColor = Color.FromArgb("#3A1D2E"),
+            BorderColor = Color.FromArgb("#7A3458"),
+            BorderWidth = 1,
+            TextColor = Colors.White,
+            IsVisible = false
+        };
+        SemanticProperties.SetDescription(_pdfRemoveHighlightButton, "Quitar resaltado");
+        ToolTipProperties.SetText(_pdfRemoveHighlightButton, "Quitar resaltado");
+        _pdfRemoveHighlightButton.Clicked += async (_, _) => await RemoveActivePdfHighlightAsync();
+        PdfHighlightPaletteRow.Children.Add(_pdfRemoveHighlightButton);
+
+        PdfSelectionMenu.SizeChanged += (_, _) =>
+        {
+            if (PdfSelectionMenu.IsVisible && (HasPdfSelection || HasActivePdfHighlightEdit))
+                UpdatePdfSelectionMenuPosition();
+        };
+
+        UpdatePdfOcrControls();
     }
 
-    private void OnPdfTextToolsClicked(object? sender, EventArgs e)
+    private void OnPdfSearchClicked(object? sender, EventArgs e)
+    {
+        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf || _pdfSearchPanel == null) return;
+        ClearPdfSelection();
+        ViewModel.IsReadingOptionsVisible = false;
+        ViewModel.IsNavigationOverlayVisible = false;
+        _pdfNotesPanel?.Hide();
+        PdfNotesHost.IsVisible = false;
+        _pdfSearchPanel.Show();
+        PdfSearchHost.IsVisible = true;
+    }
+
+    private async void OnPdfNotesClicked(object? sender, EventArgs e)
+    {
+        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf || _pdfNotesPanel == null) return;
+        ClearPdfSelection();
+        ViewModel.IsReadingOptionsVisible = false;
+        ViewModel.IsNavigationOverlayVisible = false;
+        _pdfSearchPanel?.Hide();
+        PdfSearchHost.IsVisible = false;
+        PdfNotesHost.IsVisible = true;
+        await _pdfNotesPanel.ShowAsync(true);
+    }
+
+    private async void OnPdfRecognizePageClicked(object? sender, EventArgs e)
     {
         if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf) return;
+        ClearPdfSelection();
         ViewModel.IsReadingOptionsVisible = false;
-        PdfTextToolbar.IsVisible = true;
-        _ = RefreshPdfTextPageAsync();
-        UpdatePdfTextButtons();
+        await RecognizePdfAsync(document: false);
+    }
+
+    private async void OnPdfRecognizeDocumentClicked(object? sender, EventArgs e)
+    {
+        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf) return;
+        ClearPdfSelection();
+        ViewModel.IsReadingOptionsVisible = false;
+        await RecognizePdfAsync(document: true);
+    }
+
+    private void OnPdfCancelOcrClicked(object? sender, EventArgs e)
+    {
+        _pdfOcrCancellation?.Cancel();
     }
 
     private async Task RefreshPdfTextPageAsync()
@@ -101,20 +235,34 @@ public partial class ReaderPage
         {
             _pdfTextMap = null;
             _pdfComments = [];
-            PdfTextToolbar.IsVisible = false;
+            _pdfHighlights = [];
+            _pdfLinks = [];
+            ClearPdfSelection();
+            UpdatePdfOcrControls();
             InvalidateCanvasSurface();
             return;
         }
+
         var pageNumber = ViewModel.CurrentPageIndex + 1;
         _pdfTextMap = null;
         _pdfHasCachedRecognition = false;
         _pdfComments = [];
-        _pdfSelectionStart = _pdfSelectionEnd = -1;
-        UpdatePdfTextButtons();
+        _pdfHighlights = [];
+        _pdfLinks = [];
+        ClearPdfSelection();
+#if WINDOWS
+        SyncWindowsPdfOverlay(force: true);
+#endif
+        UpdatePdfOcrControls();
         try
         {
             using var extractor = await PdfTextExtractor.OpenAsync(book.FilePath);
-            var native = await Task.Run(() => extractor.ExtractTextMap(pageNumber));
+            var (native, extractedLinks) = await Task.Run(() =>
+            {
+                var extractedMap = extractor.ExtractTextMap(pageNumber);
+                var pageLinks = extractor.ExtractLinks(pageNumber, extractedMap);
+                return (extractedMap, pageLinks);
+            });
             var map = native;
             var hasOcr = false;
             if (NeedsPdfRecognition(native))
@@ -128,21 +276,28 @@ public partial class ReaderPage
             }
             var comments = (await _pdfDatabase!.GetFragmentCommentsAsync(book.Id))
                 .Where(note => note.Format == BookFormat.Pdf && note.PageNumber == pageNumber).ToArray();
+            var highlights = (await _pdfDatabase!.GetTextHighlightsAsync(book.Id))
+                .Where(item => item.Format == BookFormat.Pdf && item.PageNumber == pageNumber).ToList();
             if (generation != _pdfTextGeneration || ViewModel?.CurrentBook?.Id != book.Id ||
                 ViewModel.CurrentPageIndex + 1 != pageNumber) return;
             _pdfTextMap = map;
             _pdfHasCachedRecognition = hasOcr;
             _pdfComments = comments;
-            UpdatePdfTextButtons();
+            _pdfHighlights = highlights;
+            _pdfLinks = extractedLinks;
+#if WINDOWS
+            _windowsOverlayRevision++;
+#endif
+            UpdatePdfOcrControls();
             InvalidateCanvasSurface();
+#if WINDOWS
+            SyncWindowsPdfOverlay(force: true);
+#endif
         }
         catch (Exception ex)
         {
-            if (generation == _pdfTextGeneration && _pdfTextStatus != null)
-            {
-                _pdfTextStatus.Text = $"Texto PDF no disponible: {ex.Message}";
-                _pdfTextStatus.IsVisible = PdfTextToolbar.IsVisible;
-            }
+            if (generation == _pdfTextGeneration)
+                ShowPdfStatus($"Texto PDF no disponible: {ex.Message}", autoHideSeconds: 4);
         }
     }
 
@@ -203,6 +358,7 @@ public partial class ReaderPage
     private async Task NavigatePdfPageAsync(int pageNumber)
     {
         if (ViewModel is not { } vm || pageNumber < 1 || pageNumber > vm.TotalPages) return;
+        ClearPdfSelection();
         if (vm.CurrentPageIndex != pageNumber - 1) await vm.GoToPageAsync(pageNumber - 1);
         await RefreshPdfTextPageAsync();
     }
@@ -223,13 +379,17 @@ public partial class ReaderPage
     private async Task RecognizePdfAsync(bool document)
     {
         if (_pdfOcrCancellation != null || ViewModel?.CurrentBook is not { Format: BookFormat.Pdf } book) return;
-        var choice = await DisplayActionSheetAsync("Idioma del texto", "Cancelar", null,
-            "Automático", "Español", "Inglés");
-        var language = choice switch { "Automático" => "auto", "Español" => "es", "Inglés" => "en", _ => null };
+        if (!document && _pdfTextMap != null && !NeedsPdfRecognition(_pdfTextMap))
+        {
+            ShowPdfStatus("Esta página ya contiene texto seleccionable.", autoHideSeconds: 3);
+            return;
+        }
+        var language = await NebulaDialog.ShowOcrLanguagePickerAsync(this, _pdfOcrLanguage);
         if (language == null) return;
+        _pdfOcrLanguage = language;
         var cancellation = new CancellationTokenSource();
         _pdfOcrCancellation = cancellation;
-        UpdatePdfTextButtons();
+        UpdatePdfOcrControls();
         var completed = 0;
         try
         {
@@ -254,54 +414,379 @@ public partial class ReaderPage
                 if (ViewModel?.CurrentPageIndex + 1 == pageNumber) await RefreshPdfTextPageAsync();
             }
             ShowPdfStatus(completed == 0 ? "No se detectó texto nuevo; la página sigue visible."
-                : $"OCR completado en {completed} página(s). Revisa el texto reconocido.");
+                : $"OCR completado en {completed} página(s). Revisa el texto reconocido.", autoHideSeconds: 4);
         }
-        catch (OperationCanceledException) { ShowPdfStatus($"OCR cancelado. {completed} página(s) procesada(s)."); }
-        catch (Exception ex) { ShowPdfStatus($"OCR no disponible: {ex.Message}"); }
+        catch (OperationCanceledException)
+        {
+            ShowPdfStatus($"OCR cancelado. {completed} página(s) procesada(s).", autoHideSeconds: 4);
+        }
+        catch (Exception ex)
+        {
+            ShowPdfStatus($"OCR no disponible: {ex.Message}", autoHideSeconds: 5);
+        }
         finally
         {
             _pdfOcrCancellation = null;
             cancellation.Dispose();
-            UpdatePdfTextButtons();
+            UpdatePdfOcrControls();
         }
     }
 
-    private void ShowPdfStatus(string message)
+    private void ShowPdfStatus(string message, int autoHideSeconds = 0)
     {
-        if (_pdfTextStatus == null) return;
-        _pdfTextStatus.Text = message;
-        _pdfTextStatus.IsVisible = true;
+        _pdfStatusHideCts?.Cancel();
+        _pdfStatusHideCts?.Dispose();
+        _pdfStatusHideCts = null;
+        _pdfTransientStatusMessage = message;
+        UpdatePdfOcrControls();
+        if (autoHideSeconds > 0)
+        {
+            var cts = new CancellationTokenSource();
+            _pdfStatusHideCts = cts;
+            _ = HidePdfStatusLaterAsync(autoHideSeconds, cts.Token);
+        }
     }
 
-    private void TogglePdfSelectionMode()
+    private async Task HidePdfStatusLaterAsync(int seconds, CancellationToken token)
     {
-        if (_pdfTextMap?.Words.Count == 0) return;
-        _pdfSelectionMode = !_pdfSelectionMode;
-        if (!_pdfSelectionMode) _pdfSelectionStart = _pdfSelectionEnd = -1;
-        UpdatePdfTextButtons();
-        InvalidateCanvasSurface();
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(seconds), token);
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                if (token.IsCancellationRequested || AppLifetime.IsShuttingDown) return;
+                _pdfTransientStatusMessage = null;
+                UpdatePdfOcrControls();
+            });
+        }
+        catch (OperationCanceledException) { }
     }
 
-    private void ExitPdfSelectionMode()
+    private void UpdatePdfOcrControls()
     {
-        _pdfSelectionMode = false;
-        _pdfSelectionStart = _pdfSelectionEnd = -1;
-        UpdatePdfTextButtons();
-        InvalidateCanvasSurface();
-    }
-
-    private void UpdatePdfTextButtons()
-    {
-        if (_pdfSelectButton == null) return;
-        _pdfSelectButton.IsEnabled = _pdfTextMap?.Words.Count > 0;
-        _pdfSelectButton.Text = _pdfSelectionMode ? "Terminar selección" : "Seleccionar";
-        _pdfRecognizeButton!.IsVisible = _pdfTextMap != null && !_pdfHasCachedRecognition &&
+        var isPdf = ViewModel?.CurrentBook?.Format == BookFormat.Pdf;
+        var ocrRunning = _pdfOcrCancellation != null;
+        var needsPageOcr = isPdf && _pdfTextMap != null && !_pdfHasCachedRecognition &&
             NeedsPdfRecognition(_pdfTextMap);
-        _pdfCancelOcrButton!.IsVisible = _pdfOcrCancellation != null;
-        var hasSelection = PdfSelectedText() != null;
-        _pdfCopyButton!.IsVisible = hasSelection;
-        _pdfShareButton!.IsVisible = hasSelection;
-        _pdfCommentButton!.IsVisible = hasSelection;
+
+        if (PdfRecognizePageOptionButton != null)
+        {
+            PdfRecognizePageOptionButton.IsVisible = isPdf && !ocrRunning && needsPageOcr;
+            PdfRecognizePageOptionButton.IsEnabled = !ocrRunning;
+        }
+        if (PdfRecognizeDocumentOptionButton != null)
+        {
+            PdfRecognizeDocumentOptionButton.IsVisible = isPdf;
+            PdfRecognizeDocumentOptionButton.IsEnabled = !ocrRunning;
+        }
+        if (PdfCancelOcrOptionButton != null)
+            PdfCancelOcrOptionButton.IsVisible = isPdf && ocrRunning;
+
+        if (PdfOcrBanner == null) return;
+        var hasStatus = !string.IsNullOrWhiteSpace(_pdfTransientStatusMessage);
+        var hudVisible = ViewModel?.IsHudVisible == true && ViewModel.IsReadingLocked == false &&
+            !ViewModel.IsReadingOptionsVisible && !ViewModel.IsNavigationOverlayVisible && !IsPdfAuxiliaryPanelOpen;
+        var showQuickRecognize = needsPageOcr && !ocrRunning && hudVisible && !HasPdfSelection && !IsPdfDrawingMode;
+
+        PdfOcrStatusLabel.Text = _pdfTransientStatusMessage ?? string.Empty;
+        PdfOcrStatusLabel.IsVisible = hasStatus;
+        PdfOcrQuickRecognizeButton.IsVisible = showQuickRecognize;
+        PdfOcrQuickCancelButton.IsVisible = isPdf && ocrRunning;
+        PdfOcrBanner.IsVisible = isPdf && (ocrRunning || hasStatus || showQuickRecognize);
+    }
+
+    internal bool CanDirectlySelectPdfText() =>
+        !IsPdfDrawingMode &&
+        ViewModel is { CurrentBook.Format: BookFormat.Pdf, IsReadingLocked: false,
+            IsReadingOptionsVisible: false, IsNavigationOverlayVisible: false } &&
+        !IsPdfAuxiliaryPanelOpen &&
+        _pdfTextMap is { Words.Count: > 0 } &&
+        !_pdfCurrentRect.IsEmpty &&
+        CanvasPixelWidth > 0 && CanvasPixelHeight > 0;
+
+    internal bool WasPdfSelectionJustFinished() =>
+        (DateTime.UtcNow - _pdfSelectionDragEndedUtc).TotalMilliseconds < 280;
+
+    internal int TryHitPdfWordAt(float pixelX, float pixelY, double maxDipDistance)
+    {
+        if (!CanDirectlySelectPdfText() || _pdfTextMap is not { } map) return -1;
+        var (pdfX, pdfY) = PdfSelectionGeometry.ScreenToPdf(pixelX, pixelY,
+            CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+            _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height,
+            map.Width, map.Height);
+        var scaleX = _pdfCurrentRect.Width / map.Width * _zoom;
+        var scaleY = _pdfCurrentRect.Height / map.Height * _zoom;
+        var maxPx = maxDipDistance * DipToPixelScale();
+        return PdfSelectionGeometry.TryHitWord(map, pdfX, pdfY, scaleX, scaleY, maxPx);
+    }
+
+    internal PdfSelectionHandle HitTestPdfSelectionHandle(float pixelX, float pixelY)
+    {
+        if (!HasPdfSelection || !CanDirectlySelectPdfText() || _pdfTextMap is not { } map)
+            return PdfSelectionHandle.None;
+        var radiusPx = 30f * DipToPixelScale();
+        return PdfSelectionGeometry.HitTestHandle(map, _pdfSelectionStart, _pdfSelectionEnd,
+            pixelX, pixelY, CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+            _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height,
+            radiusPx);
+    }
+
+    internal void BeginDirectPdfSelectionAtWord(int wordIndex, bool fromTouch)
+    {
+        if (_pdfTextMap is not { } map || wordIndex < 0 || wordIndex >= map.Words.Count) return;
+        StopFlingInertia();
+        _activeEditHighlight = null;
+        _pdfSelectionStart = wordIndex;
+        _pdfSelectionEnd = wordIndex;
+        _pdfSelectionDragging = true;
+        if (ViewModel != null) ViewModel.IsHudVisible = false;
+        PdfSelectionButtons.IsVisible = true;
+        PdfHighlightPaletteRow.IsVisible = false;
+        PdfSelectionMenu.IsVisible = false;
+        UpdatePdfOcrControls();
+        if (fromTouch)
+        {
+            try { HapticFeedback.Default.Perform(HapticFeedbackType.LongPress); }
+            catch { /* Haptics are optional on devices without vibrator support. */ }
+        }
+        InvalidateCanvasSurface();
+#if WINDOWS
+        SyncWindowsPdfOverlay(force: true);
+#endif
+    }
+
+    internal void BeginPdfHandleDrag(PdfSelectionHandle handle)
+    {
+        if (!HasPdfSelection || handle == PdfSelectionHandle.None) return;
+        StopFlingInertia();
+        var min = Math.Min(_pdfSelectionStart, _pdfSelectionEnd);
+        var max = Math.Max(_pdfSelectionStart, _pdfSelectionEnd);
+        _pdfSelectionStart = handle == PdfSelectionHandle.Start ? max : min;
+        _pdfSelectionEnd = handle == PdfSelectionHandle.Start ? min : max;
+        _pdfSelectionDragging = true;
+        PdfSelectionMenu.IsVisible = false;
+        InvalidateCanvasSurface();
+#if WINDOWS
+        SyncWindowsPdfOverlay(force: true);
+#endif
+    }
+
+    internal bool ExtendPdfSelectionAt(float pixelX, float pixelY)
+    {
+        if (_pdfTextMap is not { Words.Count: > 0 } map || _pdfCurrentRect.IsEmpty ||
+            CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0)
+            return false;
+        var (pdfX, pdfY) = PdfSelectionGeometry.ScreenToPdf(pixelX, pixelY,
+            CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+            _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height,
+            map.Width, map.Height);
+        var wordIndex = map.ClosestWord(pdfX, pdfY);
+        if (wordIndex < 0) return false;
+        if (_pdfSelectionStart < 0) _pdfSelectionStart = wordIndex;
+        if (_pdfSelectionEnd == wordIndex) return true;
+        _pdfSelectionEnd = wordIndex;
+        InvalidateCanvasSurface();
+#if WINDOWS
+        SyncWindowsPdfOverlay(force: true);
+#endif
+        return true;
+    }
+
+    internal void FinishPdfSelectionDrag()
+    {
+        _pdfSelectionDragging = false;
+        _pdfSelectionDragEndedUtc = DateTime.UtcNow;
+        if (HasPdfSelection)
+        {
+            _activeEditHighlight = null;
+            PdfSelectionButtons.IsVisible = true;
+            PdfHighlightPaletteRow.IsVisible = false;
+            PdfSelectionMenu.IsVisible = true;
+            UpdatePdfSelectionMenuPosition();
+        }
+        else
+        {
+            PdfSelectionMenu.IsVisible = false;
+        }
+        UpdatePdfOcrControls();
+        InvalidateCanvasSurface();
+#if WINDOWS
+        SyncWindowsPdfOverlay(force: true);
+#endif
+    }
+
+    internal void ClearPdfSelection()
+    {
+        var changed = _pdfSelectionStart >= 0 || _pdfSelectionEnd >= 0 || _pdfSelectionDragging ||
+            _activeEditHighlight != null || (PdfSelectionMenu?.IsVisible == true);
+        _pdfSelectionStart = -1;
+        _pdfSelectionEnd = -1;
+        _pdfSelectionDragging = false;
+        _activeEditHighlight = null;
+        if (PdfHighlightPaletteRow != null) PdfHighlightPaletteRow.IsVisible = false;
+        if (PdfSelectionButtons != null) PdfSelectionButtons.IsVisible = true;
+        if (PdfSelectionMenu != null) PdfSelectionMenu.IsVisible = false;
+        if (changed)
+        {
+            UpdatePdfOcrControls();
+            InvalidateCanvasSurface();
+#if WINDOWS
+            SyncWindowsPdfOverlay(force: true);
+#endif
+        }
+    }
+
+    internal bool TryOpenPdfHighlightAtDip(double dipX, double dipY)
+    {
+        if (ViewModel is not { CurrentBook.Format: BookFormat.Pdf, IsReadingLocked: false,
+                IsReadingOptionsVisible: false, IsNavigationOverlayVisible: false } ||
+            IsPdfAuxiliaryPanelOpen || _pdfHighlights.Count == 0 || _pdfTextMap is not { } map ||
+            _pdfCurrentRect.IsEmpty || CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0)
+            return false;
+
+        var scale = Math.Max(0.5f, DipToPixelScale());
+        var pixelX = (float)(dipX * scale);
+        var pixelY = (float)(dipY * scale);
+        var (pdfX, pdfY) = PdfSelectionGeometry.ScreenToPdf(pixelX, pixelY,
+            CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+            _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height,
+            map.Width, map.Height);
+        var scaleX = _pdfCurrentRect.Width / map.Width * _zoom;
+        var scaleY = _pdfCurrentRect.Height / map.Height * _zoom;
+        var hit = PdfSelectionGeometry.HitTestHighlight(_pdfHighlights, map, pdfX, pdfY,
+            scaleX, scaleY, maxPixelDistance: 6 * scale);
+        if (hit == null) return false;
+
+        _activeEditHighlight = hit;
+        if (ViewModel != null) ViewModel.IsHudVisible = false;
+        PdfSelectionButtons.IsVisible = false;
+        UpdateHighlightPaletteVisuals(hit.ColorKey, showRemove: true);
+        PdfHighlightPaletteRow.IsVisible = true;
+        PdfSelectionMenu.IsVisible = true;
+        UpdatePdfSelectionMenuPosition();
+        return true;
+    }
+
+    internal bool TryHandlePdfSelectionKey(PdfSelectionKeyAction action, bool shift)
+    {
+        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf || ViewModel.IsReadingLocked) return false;
+        if (action == PdfSelectionKeyAction.Search)
+        {
+            OnPdfSearchClicked(this, EventArgs.Empty);
+            return true;
+        }
+        if (!HasPdfSelection || _pdfTextMap is not { Words.Count: > 0 } map) return false;
+
+        switch (action)
+        {
+            case PdfSelectionKeyAction.Copy:
+                _ = CopyPdfSelectionAsync();
+                return true;
+            case PdfSelectionKeyAction.Clear:
+                ClearPdfSelection();
+                return true;
+            case PdfSelectionKeyAction.Left:
+            case PdfSelectionKeyAction.Right:
+                {
+                    var next = Math.Clamp(_pdfSelectionEnd + (action == PdfSelectionKeyAction.Left ? -1 : 1),
+                        0, map.Words.Count - 1);
+                    if (!shift) _pdfSelectionStart = next;
+                    _pdfSelectionEnd = next;
+                    PdfSelectionMenu.IsVisible = true;
+                    UpdatePdfSelectionMenuPosition();
+                    InvalidateCanvasSurface();
+#if WINDOWS
+                    SyncWindowsPdfOverlay(force: true);
+#endif
+                    return true;
+                }
+            case PdfSelectionKeyAction.Up:
+            case PdfSelectionKeyAction.Down:
+                if (!shift) return false;
+                {
+                    var next = PdfSelectionGeometry.MoveWordVertical(map, _pdfSelectionEnd,
+                        action == PdfSelectionKeyAction.Up ? -1 : 1);
+                    _pdfSelectionEnd = next;
+                    PdfSelectionMenu.IsVisible = true;
+                    UpdatePdfSelectionMenuPosition();
+                    InvalidateCanvasSurface();
+#if WINDOWS
+                    SyncWindowsPdfOverlay(force: true);
+#endif
+                    return true;
+                }
+            default:
+                return false;
+        }
+    }
+
+    private void SchedulePdfSelectionMenuReposition()
+    {
+        if ((!HasPdfSelection && !HasActivePdfHighlightEdit) || _pdfSelectionDragging || _menuRepositionQueued) return;
+        _menuRepositionQueued = true;
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            _menuRepositionQueued = false;
+            if (!AppLifetime.IsShuttingDown && (HasPdfSelection || HasActivePdfHighlightEdit) && !_pdfSelectionDragging)
+                UpdatePdfSelectionMenuPosition();
+        });
+    }
+
+    private void UpdatePdfSelectionMenuPosition()
+    {
+        if (PdfSelectionMenu == null || (!HasPdfSelection && !HasActivePdfHighlightEdit) || _pdfSelectionDragging ||
+            _pdfTextMap is not { } map || _pdfCurrentRect.IsEmpty ||
+            CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0 || Width <= 0 || Height <= 0)
+        {
+            if (PdfSelectionMenu != null) PdfSelectionMenu.IsVisible = false;
+            return;
+        }
+
+        (float Left, float Top, float Right, float Bottom)? boundsPx;
+        if (HasPdfSelection)
+        {
+            boundsPx = PdfSelectionGeometry.GetSelectionScreenBounds(map, _pdfSelectionStart, _pdfSelectionEnd,
+                CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+                _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height);
+        }
+        else
+        {
+            var boxes = PdfSelectionGeometry.ResolveHighlightBoxes(_activeEditHighlight!, map);
+            boundsPx = PdfSelectionGeometry.GetBoxesScreenBounds(boxes, map.Width, map.Height,
+                CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+                _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height);
+        }
+        if (boundsPx == null)
+        {
+            PdfSelectionMenu.IsVisible = false;
+            return;
+        }
+
+        _lastMenuAnchorPx = boundsPx.Value;
+        var scale = Math.Max(0.5f, DipToPixelScale());
+        var selLeft = boundsPx.Value.Left / scale;
+        var selTop = boundsPx.Value.Top / scale;
+        var selRight = boundsPx.Value.Right / scale;
+        var selBottom = boundsPx.Value.Bottom / scale;
+
+        var menuW = PdfSelectionMenu.Width > 0 ? PdfSelectionMenu.Width : 340;
+        var menuH = PdfSelectionMenu.Height > 0 ? PdfSelectionMenu.Height : 48;
+#if ANDROID
+        var safeLeft = _safeInsets.Left;
+        var safeTop = _safeInsets.Top;
+        var safeRight = _safeInsets.Right;
+        var safeBottom = _safeInsets.Bottom;
+#else
+        double safeLeft = 0, safeTop = 0, safeRight = 0, safeBottom = 0;
+#endif
+        var (x, y) = PdfSelectionGeometry.ComputeMenuPosition(
+            selLeft, selTop, selRight, selBottom,
+            Width, Height, menuW, menuH,
+            safeLeft, safeTop, safeRight, safeBottom);
+
+        PdfSelectionMenu.TranslationX = x;
+        PdfSelectionMenu.TranslationY = y;
+        PdfSelectionMenu.IsVisible = true;
     }
 
     private (int Start, int Length, string Text)? PdfSelectedText() =>
@@ -312,23 +797,44 @@ public partial class ReaderPage
 
     private async Task CopyPdfSelectionAsync()
     {
-        if (PdfSelectedText() is { } selection)
-            await Clipboard.Default.SetTextAsync(selection.Text);
+        if (PdfSelectedText() is not { } selection) return;
+        await Clipboard.Default.SetTextAsync(selection.Text);
+        ClearPdfSelection();
+        ShowPdfStatus("Texto copiado al portapapeles.", autoHideSeconds: 2);
     }
 
     private async Task SharePdfSelectionAsync()
     {
-        if (PdfSelectedText() is { } selection)
-            await Share.Default.RequestAsync(new ShareTextRequest { Text = selection.Text, Title = "Compartir texto" });
+        if (PdfSelectedText() is not { } selection) return;
+        try
+        {
+            await Share.Default.RequestAsync(new ShareTextRequest
+            {
+                Text = selection.Text,
+                Title = "Compartir texto"
+            });
+            ClearPdfSelection();
+            ShowPdfStatus("Hoja para compartir abierta.", autoHideSeconds: 2);
+        }
+        catch
+        {
+            await Clipboard.Default.SetTextAsync(selection.Text);
+            ClearPdfSelection();
+            await NebulaDialog.ShowAlertAsync(this, "Texto copiado",
+                "No hay una aplicación disponible para compartir. El fragmento se copió al portapapeles.",
+                "Cerrar", eyebrow: "COMPARTIR TEXTO", icon: "nebula_share.png");
+        }
     }
 
     private async Task CommentPdfSelectionAsync()
     {
         if (PdfSelectedText() is not { } selection || _pdfTextMap is not { } map ||
             ViewModel?.CurrentBook is not { } book || selection.Length > 20000) return;
-        var comment = await DisplayPromptAsync("Comentar fragmento",
+        var comment = await NebulaDialog.ShowPromptAsync(this, "Comentar fragmento",
             $"«{selection.Text[..Math.Min(120, selection.Text.Length)]}»",
-            "Guardar", "Cancelar", maxLength: 4000);
+            "Guardar", "Cancelar", placeholder: "Escribe tu nota o comentario…", maxLength: 4000,
+            multiline: true, eyebrow: "COMENTARIO", icon: "nebula_comment.png",
+            validate: value => string.IsNullOrWhiteSpace(value) ? "Escribe un comentario antes de guardar." : null);
         if (string.IsNullOrWhiteSpace(comment)) return;
         var words = map.InRange(selection.Start, selection.Length).ToArray();
         if (words.Length == 0) return;
@@ -342,50 +848,536 @@ public partial class ReaderPage
             PdfBottom = words.Min(word => word.Bottom), PdfRight = words.Max(word => word.Right),
             PdfTop = words.Max(word => word.Top)
         });
+        ClearPdfSelection();
         await RefreshPdfTextPageAsync();
+    }
+
+    private void UpdateHighlightPaletteVisuals(string activeColorKey, bool showRemove)
+    {
+        var normalized = HighlightColors.Normalize(activeColorKey);
+        foreach (var (key, swatch) in _pdfColorSwatches)
+        {
+            var selected = string.Equals(key, normalized, StringComparison.Ordinal);
+            swatch.BorderColor = selected ? Colors.White : Color.FromArgb("#3A2F5E");
+            swatch.BorderWidth = selected ? 2.5 : 1.5;
+        }
+        if (_pdfRemoveHighlightButton != null)
+            _pdfRemoveHighlightButton.IsVisible = showRemove;
+    }
+
+    private void TogglePdfHighlightPalette()
+    {
+        if (PdfSelectedText() is not { } selection || ViewModel == null) return;
+        var pageNumber = ViewModel.CurrentPageIndex + 1;
+        var existing = PdfSelectionGeometry.FindOverlappingHighlight(_pdfHighlights, pageNumber,
+            selection.Start, selection.Length);
+        UpdateHighlightPaletteVisuals(existing?.ColorKey ?? _lastHighlightColorKey, showRemove: existing != null);
+        PdfHighlightPaletteRow.IsVisible = !PdfHighlightPaletteRow.IsVisible;
+        UpdatePdfSelectionMenuPosition();
+    }
+
+    private async Task ApplyPdfHighlightColorAsync(string colorKey)
+    {
+        if (ViewModel?.CurrentBook is not { } book || _pdfDatabase == null) return;
+        var normalized = HighlightColors.Normalize(colorKey);
+        _lastHighlightColorKey = normalized;
+
+        if (_activeEditHighlight is { } editing)
+        {
+            editing.ColorKey = normalized;
+            editing.UpdatedAtUtc = DateTime.UtcNow;
+            await _pdfDatabase.SaveTextHighlightAsync(editing);
+#if WINDOWS
+            _windowsOverlayRevision++;
+#endif
+            ClearPdfSelection();
+            ShowPdfStatus($"Resaltado en {HighlightColors.Get(normalized).Label.ToLowerInvariant()}.", autoHideSeconds: 2);
+            InvalidateCanvasSurface();
+#if WINDOWS
+            SyncWindowsPdfOverlay(force: true);
+#endif
+            return;
+        }
+
+        if (PdfSelectedText() is not { } selection || _pdfTextMap is not { } map || selection.Length > 20000) return;
+        var pageNumber = ViewModel.CurrentPageIndex + 1;
+        var existing = PdfSelectionGeometry.FindOverlappingHighlight(_pdfHighlights, pageNumber,
+            selection.Start, selection.Length);
+        if (existing != null)
+        {
+            existing.ColorKey = normalized;
+            existing.UpdatedAtUtc = DateTime.UtcNow;
+            await _pdfDatabase.SaveTextHighlightAsync(existing);
+#if WINDOWS
+            _windowsOverlayRevision++;
+#endif
+            ClearPdfSelection();
+            ShowPdfStatus($"Resaltado actualizado a {HighlightColors.Get(normalized).Label.ToLowerInvariant()}.", autoHideSeconds: 2);
+            InvalidateCanvasSurface();
+#if WINDOWS
+            SyncWindowsPdfOverlay(force: true);
+#endif
+            return;
+        }
+
+        var boxes = PdfSelectionGeometry.MergeLineBoxes(map.InRange(selection.Start, selection.Length));
+        if (boxes.Count == 0) return;
+        var created = new TextHighlight
+        {
+            BookId = book.Id,
+            Format = BookFormat.Pdf,
+            PageNumber = pageNumber,
+            TextOffset = selection.Start,
+            Quote = selection.Text,
+            AnchorText = selection.Text,
+            Prefix = map.Text[Math.Max(0, selection.Start - 48)..selection.Start],
+            Suffix = map.Text[(selection.Start + selection.Length)..Math.Min(map.Text.Length, selection.Start + selection.Length + 48)],
+            ColorKey = normalized,
+            PdfRectsJson = HighlightColors.SerializePdfRects(boxes),
+            PdfLeft = boxes.Min(b => b.Left),
+            PdfBottom = boxes.Min(b => b.Bottom),
+            PdfRight = boxes.Max(b => b.Right),
+            PdfTop = boxes.Max(b => b.Top)
+        };
+        await _pdfDatabase.SaveTextHighlightAsync(created);
+        _pdfHighlights.Add(created);
+#if WINDOWS
+        _windowsOverlayRevision++;
+#endif
+        ClearPdfSelection();
+        ShowPdfStatus("Fragmento resaltado.", autoHideSeconds: 2);
+        InvalidateCanvasSurface();
+#if WINDOWS
+        SyncWindowsPdfOverlay(force: true);
+#endif
+    }
+
+    private async Task RemoveActivePdfHighlightAsync()
+    {
+        if (ViewModel?.CurrentBook is not { } book || _pdfDatabase == null) return;
+        TextHighlight? target = _activeEditHighlight;
+        if (target == null && PdfSelectedText() is { } selection)
+            target = PdfSelectionGeometry.FindOverlappingHighlight(_pdfHighlights,
+                ViewModel.CurrentPageIndex + 1, selection.Start, selection.Length);
+        if (target == null) return;
+
+        await _pdfDatabase.DeleteTextHighlightAsync(book.Id, target.Id);
+        _pdfHighlights.RemoveAll(h => h.Id == target.Id);
+#if WINDOWS
+        _windowsOverlayRevision++;
+#endif
+        ClearPdfSelection();
+        ShowPdfStatus("Resaltado eliminado.", autoHideSeconds: 2);
+        InvalidateCanvasSurface();
+#if WINDOWS
+        SyncWindowsPdfOverlay(force: true);
+#endif
+    }
+
+    private async Task OpenPdfHighlightAsync(TextHighlight highlight)
+    {
+        await NavigatePdfPageAsync(highlight.PageNumber);
+        var loaded = _pdfHighlights.FirstOrDefault(h => h.Id == highlight.Id) ?? highlight;
+        _activeEditHighlight = loaded;
+        PdfSelectionButtons.IsVisible = false;
+        UpdateHighlightPaletteVisuals(loaded.ColorKey, showRemove: true);
+        PdfHighlightPaletteRow.IsVisible = true;
+        PdfSelectionMenu.IsVisible = true;
+        UpdatePdfSelectionMenuPosition();
+        InvalidateCanvasSurface();
+#if WINDOWS
+        SyncWindowsPdfOverlay(force: true);
+#endif
+    }
+
+    internal bool TryActivatePdfLinkAtDip(double dipX, double dipY)
+    {
+        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf || ViewModel.IsReadingLocked ||
+            IsPdfDrawingMode || _pdfLinks.Count == 0 || _pdfTextMap is not { Width: > 0, Height: > 0 } map ||
+            _pdfCurrentRect.IsEmpty || CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0)
+            return false;
+
+        var scale = DipToPixelScale();
+        var pdfPt = PdfSelectionGeometry.ScreenToPdf((float)(dipX * scale), (float)(dipY * scale),
+            CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+            _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height,
+            map.Width, map.Height);
+
+        var link = DocumentLinkHelper.HitTest(_pdfLinks, pdfPt.PdfX, pdfPt.PdfY, tolerancePt: 4.5);
+        if (link == null) return false;
+
+        if (link.Kind == PdfLinkKind.InternalPage && link.TargetPageNumber is { } targetPage)
+        {
+            var fromPage = ViewModel.CurrentPageIndex + 1;
+            _ = ActivateInternalPdfLinkAsync(targetPage, fromPage);
+            return true;
+        }
+
+        if (link.Kind == PdfLinkKind.WebUrl && !string.IsNullOrWhiteSpace(link.Url))
+        {
+            _ = NebulaDialog.OpenExternalWebLinkAsync(this, link.Url);
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task ActivateInternalPdfLinkAsync(int targetPage, int fromPage)
+    {
+        if (ViewModel == null) return;
+        await NavigatePdfPageAsync(targetPage);
+        if (targetPage != fromPage)
+            ShowPdfStatus($"Enlace → página {targetPage} (desde pág. {fromPage})", autoHideSeconds: 3);
     }
 
     private void DrawPdfTextOverlays(SKCanvas canvas, int pageIndex, SKRect destination)
     {
         if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf) return;
-        if (pageIndex == ViewModel.CurrentPageIndex) _pdfCurrentRect = destination;
+        DrawPdfPageStrokes(canvas, pageIndex, destination);
+        if (pageIndex == ViewModel.CurrentPageIndex)
+        {
+            var rectChanged = _pdfCurrentRect != destination;
+            _pdfCurrentRect = destination;
+#if WINDOWS
+            if (rectChanged) ScheduleWindowsPdfOverlaySync();
+#endif
+        }
         if (_pdfTextMap is not { } map || pageIndex != ViewModel.CurrentPageIndex ||
             map.Width <= 0 || map.Height <= 0) return;
+
+#if !WINDOWS
+        var pageNumber = pageIndex + 1;
+        foreach (var link in _pdfLinks)
+            DrawPdfLinkUnderline(canvas, map, destination, link);
+        foreach (var highlight in _pdfHighlights)
+        {
+            if (highlight.PageNumber != pageNumber) continue;
+            var colorOpt = HighlightColors.Get(highlight.ColorKey);
+            var skColor = new SKColor(colorOpt.R, colorOpt.G, colorOpt.B, colorOpt.PdfAlpha);
+            foreach (var box in PdfSelectionGeometry.ResolveHighlightBoxes(highlight, map))
+                DrawPdfBox(canvas, map, destination, box.Left, box.Bottom, box.Right, box.Top, skColor);
+        }
         foreach (var note in _pdfComments)
         {
-            var located = FragmentCommentAnchor.Locate(map.Text, note);
-            if (located.HasValue && note.AnchorText.Length > 0)
-                DrawMappedRange(canvas, map, destination, located.Value, note.AnchorText.Length,
-                    new SKColor(170, 95, 230, 72));
+            var located = FragmentCommentAnchor.LocateRange(map.Text, note.TextOffset, note.AnchorText, note.Prefix, note.Suffix);
+            if (located is { Length: > 0 })
+                DrawCommentRange(canvas, map, destination, located.Value.Offset, located.Value.Length);
             else if (note.PdfRight > note.PdfLeft && note.PdfTop > note.PdfBottom)
-                DrawPdfBox(canvas, map, destination, note.PdfLeft, note.PdfBottom,
-                    note.PdfRight, note.PdfTop, new SKColor(170, 95, 230, 72));
+                DrawCommentBox(canvas, map, destination, note.PdfLeft, note.PdfBottom, note.PdfRight, note.PdfTop);
         }
         if (_pdfSearchHit is { } hit && hit.UnitIndex == pageIndex)
-            DrawMappedRange(canvas, map, destination, hit.TextOffset, hit.Length,
-                new SKColor(255, 204, 42, 130));
+            DrawSearchRange(canvas, map, destination, hit.TextOffset, hit.Length);
+#endif
         if (PdfSelectedText() is { } selection)
         {
+#if !WINDOWS
             DrawMappedRange(canvas, map, destination, selection.Start, selection.Length,
                 new SKColor(76, 150, 255, 110));
             var first = map.Words[Math.Min(_pdfSelectionStart, _pdfSelectionEnd)];
             var last = map.Words[Math.Max(_pdfSelectionStart, _pdfSelectionEnd)];
-            using var handle = new SKPaint { Color = new SKColor(60, 122, 230), IsAntialias = true };
-            var radius = 7f / Math.Max(1, _zoom);
-            canvas.DrawCircle(destination.Left + (float)(first.Left / map.Width * destination.Width),
-                destination.Top + (float)((map.Height - first.Bottom) / map.Height * destination.Height),
-                radius, handle);
-            canvas.DrawCircle(destination.Left + (float)(last.Right / map.Width * destination.Width),
-                destination.Top + (float)((map.Height - last.Bottom) / map.Height * destination.Height),
-                radius, handle);
+            DrawSelectionHandle(canvas, map, destination, first.Left, first.Bottom, first.Top);
+            DrawSelectionHandle(canvas, map, destination, last.Right, last.Bottom, last.Top);
+#endif
+            if (!_pdfSelectionDragging)
+            {
+                var boundsPx = PdfSelectionGeometry.GetSelectionScreenBounds(map, _pdfSelectionStart, _pdfSelectionEnd,
+                    CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+                    destination.Left, destination.Top, destination.Width, destination.Height);
+                if (boundsPx != null &&
+                    (Math.Abs(boundsPx.Value.Left - _lastMenuAnchorPx.Left) > 1f ||
+                     Math.Abs(boundsPx.Value.Top - _lastMenuAnchorPx.Top) > 1f ||
+                     Math.Abs(boundsPx.Value.Right - _lastMenuAnchorPx.Right) > 1f ||
+                     Math.Abs(boundsPx.Value.Bottom - _lastMenuAnchorPx.Bottom) > 1f))
+                {
+                    SchedulePdfSelectionMenuReposition();
+                }
+            }
         }
+        else if (_activeEditHighlight is { } activeHl)
+        {
+            var boxes = PdfSelectionGeometry.ResolveHighlightBoxes(activeHl, map);
+            var boundsPx = PdfSelectionGeometry.GetBoxesScreenBounds(boxes, map.Width, map.Height,
+                CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+                destination.Left, destination.Top, destination.Width, destination.Height);
+            if (boundsPx != null &&
+                (Math.Abs(boundsPx.Value.Left - _lastMenuAnchorPx.Left) > 1f ||
+                 Math.Abs(boundsPx.Value.Top - _lastMenuAnchorPx.Top) > 1f ||
+                 Math.Abs(boundsPx.Value.Right - _lastMenuAnchorPx.Right) > 1f ||
+                 Math.Abs(boundsPx.Value.Bottom - _lastMenuAnchorPx.Bottom) > 1f))
+            {
+                SchedulePdfSelectionMenuReposition();
+            }
+        }
+    }
+
+#if WINDOWS
+    private void ScheduleWindowsPdfOverlaySync()
+    {
+        if (_windowsOverlaySyncQueued || AppLifetime.IsShuttingDown) return;
+        _windowsOverlaySyncQueued = true;
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            _windowsOverlaySyncQueued = false;
+            if (!AppLifetime.IsShuttingDown)
+                SyncWindowsPdfOverlay(force: false);
+        });
+    }
+
+    private void SyncWindowsPdfOverlay(bool force)
+    {
+        if (PdfOverlayHost == null) return;
+        var vm = ViewModel;
+        if (vm?.CurrentBook?.Format != BookFormat.Pdf || _pdfCurrentRect.IsEmpty ||
+            CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0)
+        {
+            if (PdfOverlayHost.IsVisible || PdfOverlayHost.Children.Count > 0)
+            {
+                PdfOverlayHost.Children.Clear();
+                PdfOverlayHost.IsVisible = false;
+                _lastWindowsOverlayKey = null;
+            }
+            return;
+        }
+
+        var pageIndex = vm.CurrentPageIndex;
+        var pageNumber = pageIndex + 1;
+        var map = _pdfTextMap;
+        var hasPageHighlights = _pdfHighlights.Any(h => h.PageNumber == pageNumber);
+        var hasComments = _pdfComments.Length > 0;
+        var hasLinks = _pdfLinks.Count > 0;
+        var hasSearchHit = _pdfSearchHit is { } hitCheck && hitCheck.UnitIndex == pageIndex;
+        var hasOcr = _ocrHighlight?.PageNumber == pageNumber && _ocrHighlightPageWidth > 0 && _ocrHighlightPageHeight > 0;
+        var selection = PdfSelectedText();
+
+        if (!hasPageHighlights && !hasComments && !hasLinks && !hasSearchHit && !hasOcr && selection == null)
+        {
+            if (PdfOverlayHost.IsVisible || PdfOverlayHost.Children.Count > 0)
+            {
+                PdfOverlayHost.Children.Clear();
+                PdfOverlayHost.IsVisible = false;
+                _lastWindowsOverlayKey = null;
+            }
+            return;
+        }
+
+        var key = FormattableString.Invariant(
+            $"{pageIndex}|{_pdfCurrentRect.Left:F1},{_pdfCurrentRect.Top:F1},{_pdfCurrentRect.Width:F1},{_pdfCurrentRect.Height:F1}|{_zoom:F3}|{_panX:F1},{_panY:F1}|{CanvasPixelWidth:F0}x{CanvasPixelHeight:F0}|{_pdfSelectionStart}..{_pdfSelectionEnd}|{_windowsOverlayRevision}|{_pdfComments.Length}|{_pdfLinks.Count}|{_pdfSearchHit?.UnitIndex}:{_pdfSearchHit?.TextOffset}:{_pdfSearchHit?.Length}|{_ocrHighlight?.PageNumber}:{_ocrHighlightOffset}:{_ocrHighlightLength}");
+        if (!force && key == _lastWindowsOverlayKey) return;
+        _lastWindowsOverlayKey = key;
+
+        var scale = Math.Max(0.5f, DipToPixelScale());
+        PdfOverlayHost.Children.Clear();
+
+        void AddPdfBoxDip(double pageW, double pageH, double left, double bottom, double right, double top,
+            Color fillColor, Color? borderColor = null)
+        {
+            var topLeft = PdfSelectionGeometry.PdfToScreen(left, top,
+                CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+                _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height,
+                pageW, pageH);
+            var bottomRight = PdfSelectionGeometry.PdfToScreen(right, bottom,
+                CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+                _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height,
+                pageW, pageH);
+
+            var x = Math.Min(topLeft.ScreenX, bottomRight.ScreenX) / scale;
+            var y = Math.Min(topLeft.ScreenY, bottomRight.ScreenY) / scale;
+            var w = Math.Max(1.0, Math.Abs(bottomRight.ScreenX - topLeft.ScreenX) / scale);
+            var h = Math.Max(1.0, Math.Abs(bottomRight.ScreenY - topLeft.ScreenY) / scale);
+
+            View rectView = borderColor != null
+                ? new Border
+                {
+                    BackgroundColor = fillColor,
+                    Stroke = borderColor,
+                    StrokeThickness = 2,
+                    Padding = 0,
+                    InputTransparent = true
+                }
+                : new BoxView
+                {
+                    Color = fillColor,
+                    CornerRadius = 2,
+                    InputTransparent = true
+                };
+            AbsoluteLayout.SetLayoutBounds(rectView, new Rect(x, y, w, h));
+            AbsoluteLayout.SetLayoutFlags(rectView, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
+            PdfOverlayHost.Children.Add(rectView);
+        }
+
+        void AddMappedRangeDip(PdfPageTextMap textMap, int start, int length, Color color)
+        {
+            foreach (var box in PdfSelectionGeometry.MergeLineBoxes(textMap.InRange(start, length)))
+                AddPdfBoxDip(textMap.Width, textMap.Height, box.Left, box.Bottom, box.Right, box.Top, color);
+        }
+
+        void AddHandleDip(PdfPageTextMap textMap, double pdfX, double pdfBottom, double pdfTop)
+        {
+            var topPt = PdfSelectionGeometry.PdfToScreen(pdfX, pdfTop,
+                CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+                _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height,
+                textMap.Width, textMap.Height);
+            var botPt = PdfSelectionGeometry.PdfToScreen(pdfX, pdfBottom,
+                CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+                _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height,
+                textMap.Width, textMap.Height);
+
+            var hx = topPt.ScreenX / scale;
+            var hyTop = Math.Min(topPt.ScreenY, botPt.ScreenY) / scale;
+            var hyBot = Math.Max(topPt.ScreenY, botPt.ScreenY) / scale;
+            const double radius = 7.5;
+            var dropY = hyBot + radius * 1.05;
+
+            var handleBlue = Color.FromArgb("#FF3C7AE6");
+            var stem = new BoxView
+            {
+                Color = handleBlue,
+                InputTransparent = true
+            };
+            AbsoluteLayout.SetLayoutBounds(stem, new Rect(hx - 1.0, hyTop, 2.0, Math.Max(2.0, dropY - hyTop)));
+            AbsoluteLayout.SetLayoutFlags(stem, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
+            PdfOverlayHost.Children.Add(stem);
+
+            var knob = new Border
+            {
+                BackgroundColor = handleBlue,
+                Stroke = Colors.White,
+                StrokeThickness = 1.6,
+                StrokeShape = new Microsoft.Maui.Controls.Shapes.Ellipse(),
+                Padding = 0,
+                InputTransparent = true
+            };
+            AbsoluteLayout.SetLayoutBounds(knob, new Rect(hx - radius, dropY - radius, radius * 2.0, radius * 2.0));
+            AbsoluteLayout.SetLayoutFlags(knob, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
+            PdfOverlayHost.Children.Add(knob);
+        }
+
+        if (hasOcr && _ocrHighlight != null)
+        {
+            var ocrBox = PdfOcrPageComposer.BoundsForRange(_ocrHighlight, _ocrHighlightOffset, _ocrHighlightLength);
+            if (ocrBox != null)
+            {
+                AddPdfBoxDip(_ocrHighlightPageWidth, _ocrHighlightPageHeight,
+                    ocrBox.Value.Left, ocrBox.Value.Bottom, ocrBox.Value.Right, ocrBox.Value.Top,
+                    Color.FromArgb("#58FFD443"), Color.FromArgb("#DCFFC628"));
+            }
+        }
+
+        if (map is { Width: > 0, Height: > 0 })
+        {
+            foreach (var link in _pdfLinks)
+            {
+                var startPt = PdfSelectionGeometry.PdfToScreen(link.Left, link.Bottom,
+                    CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+                    _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height,
+                    map.Width, map.Height);
+                var endPt = PdfSelectionGeometry.PdfToScreen(link.Right, link.Bottom,
+                    CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+                    _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height,
+                    map.Width, map.Height);
+                var ux = Math.Min(startPt.ScreenX, endPt.ScreenX) / scale;
+                var uy = Math.Max(startPt.ScreenY, endPt.ScreenY) / scale - 1.0;
+                var uw = Math.Max(2.0, Math.Abs(endPt.ScreenX - startPt.ScreenX) / scale);
+                var lineColor = link.Kind == PdfLinkKind.WebUrl
+                    ? Color.FromArgb("#9960A5FA")
+                    : Color.FromArgb("#99C084FC");
+                var underline = new BoxView { Color = lineColor, InputTransparent = true };
+                AbsoluteLayout.SetLayoutBounds(underline, new Rect(ux, uy, uw, 1.5));
+                AbsoluteLayout.SetLayoutFlags(underline, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
+                PdfOverlayHost.Children.Add(underline);
+            }
+            foreach (var highlight in _pdfHighlights)
+            {
+                if (highlight.PageNumber != pageNumber) continue;
+                var fill = Color.FromArgb(HighlightColors.GetArgbHex(highlight.ColorKey));
+                foreach (var box in PdfSelectionGeometry.ResolveHighlightBoxes(highlight, map))
+                    AddPdfBoxDip(map.Width, map.Height, box.Left, box.Bottom, box.Right, box.Top, fill);
+            }
+            void AddCommentBoxDip(double left, double bottom, double right, double top)
+            {
+                AddPdfBoxDip(map.Width, map.Height, left, bottom, right, top, Color.FromArgb("#34AA5FE6"));
+                var topLeft = PdfSelectionGeometry.PdfToScreen(left, bottom,
+                    CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+                    _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height,
+                    map.Width, map.Height);
+                var bottomRight = PdfSelectionGeometry.PdfToScreen(right, bottom,
+                    CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
+                    _pdfCurrentRect.Left, _pdfCurrentRect.Top, _pdfCurrentRect.Width, _pdfCurrentRect.Height,
+                    map.Width, map.Height);
+                var ux = Math.Min(topLeft.ScreenX, bottomRight.ScreenX) / scale;
+                var uy = Math.Max(topLeft.ScreenY, bottomRight.ScreenY) / scale - 1.5;
+                var uw = Math.Max(2.0, Math.Abs(bottomRight.ScreenX - topLeft.ScreenX) / scale);
+                var underline = new BoxView { Color = Color.FromArgb("#C8A855F7"), InputTransparent = true };
+                AbsoluteLayout.SetLayoutBounds(underline, new Rect(ux, uy, uw, 2.0));
+                AbsoluteLayout.SetLayoutFlags(underline, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
+                PdfOverlayHost.Children.Add(underline);
+            }
+            foreach (var note in _pdfComments)
+            {
+                var located = FragmentCommentAnchor.LocateRange(map.Text, note.TextOffset, note.AnchorText, note.Prefix, note.Suffix);
+                if (located is { Length: > 0 })
+                {
+                    foreach (var box in PdfSelectionGeometry.MergeLineBoxes(map.InRange(located.Value.Offset, located.Value.Length)))
+                        AddCommentBoxDip(box.Left, box.Bottom, box.Right, box.Top);
+                }
+                else if (note.PdfRight > note.PdfLeft && note.PdfTop > note.PdfBottom)
+                    AddCommentBoxDip(note.PdfLeft, note.PdfBottom, note.PdfRight, note.PdfTop);
+            }
+            if (_pdfSearchHit is { } hit && hit.UnitIndex == pageIndex)
+            {
+                foreach (var box in PdfSelectionGeometry.MergeLineBoxes(map.InRange(hit.TextOffset, hit.Length)))
+                    AddPdfBoxDip(map.Width, map.Height, box.Left, box.Bottom, box.Right, box.Top,
+                        Color.FromArgb("#78FFCC2A"), Color.FromArgb("#E0F59E0B"));
+            }
+            if (selection is { } sel)
+            {
+                AddMappedRangeDip(map, sel.Start, sel.Length, Color.FromArgb("#6E4C96FF"));
+                var first = map.Words[Math.Min(_pdfSelectionStart, _pdfSelectionEnd)];
+                var last = map.Words[Math.Max(_pdfSelectionStart, _pdfSelectionEnd)];
+                AddHandleDip(map, first.Left, first.Bottom, first.Top);
+                AddHandleDip(map, last.Right, last.Bottom, last.Top);
+            }
+        }
+
+        PdfOverlayHost.IsVisible = PdfOverlayHost.Children.Count > 0;
+    }
+#else
+    private void DrawSelectionHandle(SKCanvas canvas, PdfPageTextMap map, SKRect destination,
+        double pdfX, double pdfBottom, double pdfTop)
+    {
+        var invZoom = 1f / Math.Max(1f, _zoom);
+        var scale = DipToPixelScale();
+        var x = destination.Left + (float)(pdfX / map.Width * destination.Width);
+        var yTop = destination.Top + (float)((map.Height - pdfTop) / map.Height * destination.Height);
+        var yBottom = destination.Top + (float)((map.Height - pdfBottom) / map.Height * destination.Height);
+        var radius = 7.5f * scale * invZoom;
+        var dropY = yBottom + radius * 1.05f;
+
+        using var stem = new SKPaint
+        {
+            Color = new SKColor(60, 122, 230),
+            StrokeWidth = 2f * scale * invZoom,
+            IsAntialias = true
+        };
+        canvas.DrawLine(x, yTop, x, dropY, stem);
+
+        using var fill = new SKPaint { Color = new SKColor(60, 122, 230), Style = SKPaintStyle.Fill, IsAntialias = true };
+        using var border = new SKPaint
+        {
+            Color = SKColors.White,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 1.6f * scale * invZoom,
+            IsAntialias = true
+        };
+        canvas.DrawCircle(x, dropY, radius, fill);
+        canvas.DrawCircle(x, dropY, radius, border);
     }
 
     private static void DrawMappedRange(SKCanvas canvas, PdfPageTextMap map, SKRect destination,
         int start, int length, SKColor color)
     {
-        foreach (var word in map.InRange(start, length))
-            DrawPdfBox(canvas, map, destination, word.Left, word.Bottom, word.Right, word.Top, color);
+        foreach (var box in PdfSelectionGeometry.MergeLineBoxes(map.InRange(start, length)))
+            DrawPdfBox(canvas, map, destination, box.Left, box.Bottom, box.Right, box.Top, color);
     }
 
     private static void DrawPdfBox(SKCanvas canvas, PdfPageTextMap map, SKRect dest,
@@ -399,64 +1391,85 @@ public partial class ReaderPage
         canvas.DrawRect(box, paint);
     }
 
-    private bool SelectPdfWordAt(float pixelX, float pixelY, bool extend)
+    private void DrawCommentRange(SKCanvas canvas, PdfPageTextMap map, SKRect destination, int start, int length)
     {
-        if (!_pdfSelectionMode || _pdfTextMap is not { Words.Count: > 0 } map ||
-            _pdfCurrentRect.IsEmpty || CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0) return false;
-        var x = (pixelX - CanvasPixelWidth / 2f - _panX) / _zoom + CanvasPixelWidth / 2f;
-        var y = (pixelY - CanvasPixelHeight / 2f - _panY) / _zoom + CanvasPixelHeight / 2f;
-        var pdfX = (x - _pdfCurrentRect.Left) / _pdfCurrentRect.Width * map.Width;
-        var pdfY = map.Height - (y - _pdfCurrentRect.Top) / _pdfCurrentRect.Height * map.Height;
-        if (pdfX < -20 || pdfX > map.Width + 20 || pdfY < -20 || pdfY > map.Height + 20) return false;
-        var wordIndex = map.ClosestWord(pdfX, pdfY);
-        if (wordIndex < 0) return false;
-        if (!extend)
-        {
-            var word = map.Words[wordIndex];
-            var dx = Math.Max(Math.Max(word.Left - pdfX, 0), pdfX - word.Right) *
-                _pdfCurrentRect.Width / map.Width * _zoom;
-            var dy = Math.Max(Math.Max(word.Bottom - pdfY, 0), pdfY - word.Top) *
-                _pdfCurrentRect.Height / map.Height * _zoom;
-            if (dx * dx + dy * dy > 32 * 32) return false;
-        }
-        if (!extend && _pdfSelectionStart >= 0 && _pdfSelectionEnd >= 0)
-        {
-            var first = map.Words[Math.Min(_pdfSelectionStart, _pdfSelectionEnd)];
-            var last = map.Words[Math.Max(_pdfSelectionStart, _pdfSelectionEnd)];
-            var startPoint = PdfBoxPointToScreen(map, first.Left, first.Bottom);
-            var endPoint = PdfBoxPointToScreen(map, last.Right, last.Bottom);
-            var nearStart = Math.Abs(pixelX - startPoint.X) < 32 && Math.Abs(pixelY - startPoint.Y) < 32;
-            var nearEnd = Math.Abs(pixelX - endPoint.X) < 32 && Math.Abs(pixelY - endPoint.Y) < 32;
-            if (nearStart || nearEnd)
-            {
-                _pdfSelectionStart = nearStart ? Math.Max(_pdfSelectionStart, _pdfSelectionEnd)
-                    : Math.Min(_pdfSelectionStart, _pdfSelectionEnd);
-                extend = true;
-            }
-        }
-        if (!extend || _pdfSelectionStart < 0) _pdfSelectionStart = wordIndex;
-        _pdfSelectionEnd = wordIndex;
-        UpdatePdfTextButtons();
-        InvalidateCanvasSurface();
-        return true;
+        foreach (var box in PdfSelectionGeometry.MergeLineBoxes(map.InRange(start, length)))
+            DrawCommentBox(canvas, map, destination, box.Left, box.Bottom, box.Right, box.Top);
     }
 
-    private (float X, float Y) PdfBoxPointToScreen(PdfPageTextMap map, double x, double y)
+    private void DrawPdfLinkUnderline(SKCanvas canvas, PdfPageTextMap map, SKRect dest, PdfDocumentLink link)
     {
-        var worldX = _pdfCurrentRect.Left + (float)(x / map.Width * _pdfCurrentRect.Width);
-        var worldY = _pdfCurrentRect.Top + (float)((map.Height - y) / map.Height * _pdfCurrentRect.Height);
-        return ((worldX - CanvasPixelWidth / 2f) * _zoom + CanvasPixelWidth / 2f + _panX,
-            (worldY - CanvasPixelHeight / 2f) * _zoom + CanvasPixelHeight / 2f + _panY);
+        var left = dest.Left + (float)(link.Left / map.Width * dest.Width);
+        var right = dest.Left + (float)(link.Right / map.Width * dest.Width);
+        var bottom = dest.Top + (float)((map.Height - link.Bottom) / map.Height * dest.Height);
+        using var paint = new SKPaint
+        {
+            Color = link.Kind == PdfLinkKind.WebUrl
+                ? new SKColor(96, 165, 250, 155)
+                : new SKColor(192, 132, 252, 150),
+            StrokeWidth = Math.Max(1.2f, 1.5f * DipToPixelScale() / Math.Max(1f, _zoom)),
+            IsAntialias = true
+        };
+        canvas.DrawLine(left, bottom, right, bottom, paint);
     }
+
+    private void DrawCommentBox(SKCanvas canvas, PdfPageTextMap map, SKRect dest,
+        double left, double bottom, double right, double top)
+    {
+        var rect = new SKRect(dest.Left + (float)(left / map.Width * dest.Width),
+            dest.Top + (float)((map.Height - top) / map.Height * dest.Height),
+            dest.Left + (float)(right / map.Width * dest.Width),
+            dest.Top + (float)((map.Height - bottom) / map.Height * dest.Height));
+        using var fill = new SKPaint { Color = new SKColor(170, 95, 230, 52), Style = SKPaintStyle.Fill };
+        canvas.DrawRect(rect, fill);
+        using var underline = new SKPaint
+        {
+            Color = new SKColor(168, 85, 247, 200),
+            StrokeWidth = Math.Max(1.5f, 2f * DipToPixelScale() / Math.Max(1f, _zoom)),
+            IsAntialias = true
+        };
+        canvas.DrawLine(rect.Left, rect.Bottom, rect.Right, rect.Bottom, underline);
+    }
+
+    private void DrawSearchRange(SKCanvas canvas, PdfPageTextMap map, SKRect dest, int start, int length)
+    {
+        var strokeW = Math.Max(1.2f, 1.6f * DipToPixelScale() / Math.Max(1f, _zoom));
+        using var fill = new SKPaint { Color = new SKColor(255, 204, 42, 120), Style = SKPaintStyle.Fill };
+        using var border = new SKPaint
+        {
+            Color = new SKColor(245, 158, 11, 224),
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = strokeW,
+            IsAntialias = true
+        };
+        foreach (var box in PdfSelectionGeometry.MergeLineBoxes(map.InRange(start, length)))
+        {
+            var rect = new SKRect(dest.Left + (float)(box.Left / map.Width * dest.Width),
+                dest.Top + (float)((map.Height - box.Top) / map.Height * dest.Height),
+                dest.Left + (float)(box.Right / map.Width * dest.Width),
+                dest.Top + (float)((map.Height - box.Bottom) / map.Height * dest.Height));
+            canvas.DrawRect(rect, fill);
+            canvas.DrawRect(rect, border);
+        }
+    }
+#endif
 
     private void StopPdfTextActivities()
     {
         _pdfTextGeneration++;
         _pdfOcrCancellation?.Cancel();
+        _pdfStatusHideCts?.Cancel();
+        _pdfStatusHideCts?.Dispose();
+        _pdfStatusHideCts = null;
+        _pdfTransientStatusMessage = null;
         _pdfSearchPanel?.Hide();
         _pdfNotesPanel?.Hide();
         PdfSearchHost.IsVisible = false;
         PdfNotesHost.IsVisible = false;
-        ExitPdfSelectionMode();
+        ClearPdfSelection();
+        UpdatePdfOcrControls();
+#if WINDOWS
+        SyncWindowsPdfOverlay(force: true);
+#endif
     }
 }

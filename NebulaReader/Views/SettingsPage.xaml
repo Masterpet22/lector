@@ -112,9 +112,19 @@
                     <Label Text="Valores iniciales para libros nuevos. Los cambios dentro de cada libro se guardan por separado."
                            TextColor="{StaticResource TextSecondary}" FontSize="13" />
                     <Label Text="Fuente inicial" TextColor="{StaticResource TextPrimary}" />
-                    <Picker ItemsSource="{Binding TextFontOptions}" SelectedIndex="{Binding SelectedTextFontIndex}"
-                            TextColor="{StaticResource TextPrimary}" Title="Elegir fuente inicial"
-                            SemanticProperties.Description="Fuente inicial para PDF adaptable y EPUB" />
+                    <Border BackgroundColor="{StaticResource Surface2}"
+                            Stroke="{StaticResource SubtleBorder}" StrokeThickness="1"
+                            StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="48">
+                        <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
+                            <Picker ItemsSource="{Binding TextFontOptions}" SelectedIndex="{Binding SelectedTextFontIndex}"
+                                    TextColor="{StaticResource TextPrimary}" Title="Elegir fuente inicial"
+                                    BackgroundColor="Transparent"
+                                    SemanticProperties.Description="Fuente inicial para PDF adaptable y EPUB" />
+                            <Image Grid.Column="1" Source="nebula_chevron_down.png"
+                                   WidthRequest="18" HeightRequest="18" Aspect="AspectFit"
+                                   VerticalOptions="Center" InputTransparent="True" />
+                        </Grid>
+                    </Border>
                     <Label Text="Tamaño inicial" TextColor="{StaticResource TextPrimary}" />
                     <Label Text="{Binding TextSizeLabel}" TextColor="{StaticResource TextSecondary}" />
                     <Slider Minimum="70" Maximum="200" Value="{Binding DefaultTextSize}"
@@ -339,34 +349,5 @@
                     Command="{Binding GoBackCommand}" />
         </VerticalStackLayout>
     </ScrollView>
-
-    <Grid x:Name="SettingsChoiceOverlay" IsVisible="False" BackgroundColor="#D908070E" Padding="20">
-        <Grid.GestureRecognizers>
-            <TapGestureRecognizer Tapped="OnChoiceBackdropTapped" />
-        </Grid.GestureRecognizers>
-        <Border x:Name="SettingsChoiceCard" HorizontalOptions="Center" VerticalOptions="Center"
-                MaximumWidthRequest="540" BackgroundColor="{StaticResource Surface1}"
-                Stroke="{StaticResource NeonBorder}" StrokeThickness="1.5"
-                StrokeShape="RoundRectangle 22" Padding="22,20">
-            <Border.Shadow>
-                <Shadow Brush="{StaticResource NeonPurple}" Offset="0,8" Radius="28" Opacity="0.35" />
-            </Border.Shadow>
-            <Border.GestureRecognizers>
-                <TapGestureRecognizer />
-            </Border.GestureRecognizers>
-            <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="14">
-                <VerticalStackLayout Spacing="4">
-                    <Label Text="PREFERENCIAS" Style="{StaticResource EyebrowLabel}" />
-                    <Label x:Name="SettingsChoiceTitle" TextColor="{StaticResource TextPrimary}"
-                           FontFamily="OpenSansSemibold" FontSize="18" FontAttributes="Bold" />
-                </VerticalStackLayout>
-                <ScrollView x:Name="SettingsChoiceScroll" Grid.Row="1" MaximumHeightRequest="360">
-                    <VerticalStackLayout x:Name="SettingsChoiceItems" Spacing="8" Padding="0,2" />
-                </ScrollView>
-                <Button Grid.Row="2" Text="Cancelar" HorizontalOptions="End"
-                        Clicked="OnChoiceCancelClicked" />
-            </Grid>
-        </Border>
-    </Grid>
     </Grid>
 </ContentPage>

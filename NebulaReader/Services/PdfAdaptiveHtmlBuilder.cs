@@ -25,6 +25,7 @@ public static class PdfAdaptiveHtmlBuilder
 
     private sealed record InlinePlacement(PdfImageElement Image, int BlockIndex, int CharOffset,
         double EmHeight, double BaselineShiftEm);
+    private sealed record BlockLinkSpan(int Start, int End, string Href);
 
     private sealed class ImageRow
     {
@@ -112,10 +113,11 @@ public static class PdfAdaptiveHtmlBuilder
             if (i >= 0)
             {
                 output.Append("<p data-block='").Append(i).Append("'>");
+                var blockLinks = BuildBlockLinkSpans(page.Text[i], blockLines[i], page.Links);
                 if (inlineByBlock.TryGetValue(i, out var inlineList) && inlineList.Count > 0)
-                    AppendBlockWithInlineImages(output, page.Text[i].Text, inlineList);
+                    AppendBlockWithInlineImages(output, page.Text[i].Text, inlineList, blockLinks);
                 else
-                    output.Append(WebUtility.HtmlEncode(page.Text[i].Text));
+                    AppendTextSegmentWithLinks(output, page.Text[i].Text, 0, page.Text[i].Text.Length, blockLinks);
                 output.Append("</p>");
             }
 
@@ -510,8 +512,92 @@ public static class PdfAdaptiveHtmlBuilder
         return text[0] is '.' or ',' or ';' or ':' or '!' or '?' or ')' or ']' or '}' or '»' or '”' or '’';
     }
 
+    private static IReadOnlyList<BlockLinkSpan> BuildBlockLinkSpans(
+        PdfTextElement block,
+        IReadOnlyList<PdfTextLineElement> lines,
+        IReadOnlyList<PdfDocumentLink>? pageLinks)
+    {
+        var text = block.Text;
+        if (string.IsNullOrEmpty(text)) return [];
+        var spans = new List<BlockLinkSpan>();
+
+        if (pageLinks is { Count: > 0 })
+        {
+            foreach (var link in pageLinks)
+            {
+                var href = link.Kind == PdfLinkKind.InternalPage && link.TargetPageNumber is { } targetPage
+                    ? DocumentLinkHelper.BuildPdfPageHref(targetPage)
+                    : link.Url;
+                if (string.IsNullOrWhiteSpace(href)) continue;
+                if (!DocumentLinkHelper.Overlaps(link, block.Left - 2, block.Bottom - 2, block.Right + 2, block.Top + 2))
+                    continue;
+
+                var start = int.MaxValue;
+                var end = -1;
+                foreach (var line in lines)
+                {
+                    if (!DocumentLinkHelper.Overlaps(link, line.Left - 2, line.Bottom - 2, line.Right + 2, line.Top + 2))
+                        continue;
+
+                    if (line.Words is { Count: > 0 })
+                    {
+                        foreach (var word in line.Words)
+                        {
+                            var midX = (word.Left + word.Right) * 0.5;
+                            var midY = (word.Bottom + word.Top) * 0.5;
+                            var centerInside = midX >= link.Left - 2 && midX <= link.Right + 2 &&
+                                               midY >= link.Bottom - 2 && midY <= link.Top + 2;
+                            if (!centerInside) continue;
+                            var ws = Math.Clamp(word.StartIndex, 0, text.Length);
+                            var we = Math.Clamp(word.StartIndex + word.Length, ws, text.Length);
+                            if (we > ws)
+                            {
+                                start = Math.Min(start, ws);
+                                end = Math.Max(end, we);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var ls = Math.Clamp(line.StartIndex, 0, text.Length);
+                        var le = Math.Clamp(line.StartIndex + line.Length, ls, text.Length);
+                        if (le > ls)
+                        {
+                            start = Math.Min(start, ls);
+                            end = Math.Max(end, le);
+                        }
+                    }
+                }
+
+                if (end > start && start < text.Length)
+                    spans.Add(new BlockLinkSpan(start, end, href));
+            }
+        }
+
+        // Respaldo para URLs en texto plano dentro del bloque.
+        foreach (var match in DocumentLinkHelper.FindPlainTextUrls(text))
+        {
+            var ms = Math.Clamp(match.Start, 0, text.Length);
+            var me = Math.Clamp(match.Start + match.Length, ms, text.Length);
+            if (me > ms)
+                spans.Add(new BlockLinkSpan(ms, me, match.NormalizedUrl));
+        }
+
+        if (spans.Count <= 1) return spans;
+
+        // Ordena y elimina solapamientos conservando la primera coincidencia (anotaciones explícitas primero).
+        spans.Sort((a, b) => a.Start != b.Start ? a.Start.CompareTo(b.Start) : b.End.CompareTo(a.End));
+        var merged = new List<BlockLinkSpan>(spans.Count);
+        foreach (var span in spans)
+        {
+            if (merged.Count > 0 && span.Start < merged[^1].End) continue;
+            merged.Add(span);
+        }
+        return merged;
+    }
+
     private static void AppendBlockWithInlineImages(StringBuilder output, string text,
-        IReadOnlyList<InlinePlacement> placements)
+        IReadOnlyList<InlinePlacement> placements, IReadOnlyList<BlockLinkSpan> links)
     {
         var ordered = placements
             .OrderBy(p => Math.Clamp(p.CharOffset, 0, text.Length))
@@ -523,13 +609,47 @@ public static class PdfAdaptiveHtmlBuilder
             var pos = Math.Clamp(item.CharOffset, 0, text.Length);
             if (pos > cursor)
             {
-                output.Append(WebUtility.HtmlEncode(text[cursor..pos]));
+                AppendTextSegmentWithLinks(output, text, cursor, pos, links);
                 cursor = pos;
             }
             AppendInlineImageTag(output, item);
         }
         if (cursor < text.Length)
-            output.Append(WebUtility.HtmlEncode(text[cursor..]));
+            AppendTextSegmentWithLinks(output, text, cursor, text.Length, links);
+    }
+
+    private static void AppendTextSegmentWithLinks(StringBuilder output, string text, int segStart, int segEnd,
+        IReadOnlyList<BlockLinkSpan> links)
+    {
+        if (segEnd <= segStart) return;
+        if (links.Count == 0)
+        {
+            output.Append(WebUtility.HtmlEncode(text[segStart..segEnd]));
+            return;
+        }
+
+        var cursor = segStart;
+        foreach (var link in links)
+        {
+            if (link.End <= cursor) continue;
+            if (link.Start >= segEnd) break;
+
+            var s = Math.Max(cursor, link.Start);
+            var e = Math.Min(segEnd, link.End);
+            if (s > cursor)
+                output.Append(WebUtility.HtmlEncode(text[cursor..s]));
+            if (e > s)
+            {
+                output.Append("<a class='pdf-link' href='")
+                    .Append(WebUtility.HtmlEncode(link.Href))
+                    .Append("'>")
+                    .Append(WebUtility.HtmlEncode(text[s..e]))
+                    .Append("</a>");
+                cursor = e;
+            }
+        }
+        if (cursor < segEnd)
+            output.Append(WebUtility.HtmlEncode(text[cursor..segEnd]));
     }
 
     private static void AppendInlineImageTag(StringBuilder output, InlinePlacement placement)

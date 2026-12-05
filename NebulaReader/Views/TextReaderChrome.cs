@@ -17,13 +17,35 @@ internal static class TextReaderChrome
             BorderWidth = 1,
             CornerRadius = 14,
             Padding = 10,
-            WidthRequest = 48,
-            HeightRequest = 48,
-            MinimumWidthRequest = 48,
-            MinimumHeightRequest = 48
+            WidthRequest = 44,
+            HeightRequest = 44,
+            MinimumWidthRequest = 44,
+            MinimumHeightRequest = 44
         };
         SemanticProperties.SetDescription(button, description);
-        button.AutomationId = description;
+        ToolTipProperties.SetText(button, description);
+        return button;
+    }
+
+    public static Button Labeled(string text, string image, string description)
+    {
+        var button = new Button
+        {
+            Text = text,
+            ImageSource = image,
+            ContentLayout = new Button.ButtonContentLayout(Button.ButtonContentLayout.ImagePosition.Left, 6),
+            FontSize = 12,
+            TextColor = Colors.White,
+            BackgroundColor = Surface,
+            BorderColor = BorderColor,
+            BorderWidth = 1,
+            CornerRadius = 14,
+            Padding = new Thickness(11, 6),
+            HeightRequest = 44,
+            MinimumHeightRequest = 44
+        };
+        SemanticProperties.SetDescription(button, description);
+        ToolTipProperties.SetText(button, description);
         return button;
     }
 
@@ -37,16 +59,23 @@ internal static class TextReaderChrome
         grid.Add(actions[0], 0, 0);
         grid.Add(title, 1, 0);
         for (var i = 1; i < actions.Length; i++) grid.Add(actions[i], i + 1, 0);
-        return Bar(grid, new Thickness(10, 8, 10, 4), new Thickness(8));
+        return Bar(grid, new Thickness(10, 6, 10, 4), new Thickness(8, 6));
     }
 
     public static Border Navigation(Label position, Button previous, Button next, params View[] sliders)
     {
         var stack = new VerticalStackLayout { Spacing = 2 };
         foreach (var slider in sliders) stack.Children.Add(slider);
-        var row = new Grid { ColumnDefinitions =
-            { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star),
-              new ColumnDefinition(GridLength.Auto) }, ColumnSpacing = 8 };
+        var row = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(GridLength.Auto),
+                new ColumnDefinition(GridLength.Star),
+                new ColumnDefinition(GridLength.Auto)
+            },
+            ColumnSpacing = 8
+        };
         row.Add(previous, 0, 0);
         row.Add(position, 1, 0);
         row.Add(next, 2, 0);
@@ -67,8 +96,11 @@ internal static class TextReaderChrome
     public static void SetSelected(Button button, bool selected, string enabledDescription,
         string disabledDescription)
     {
+        var desc = selected ? enabledDescription : disabledDescription;
         button.BackgroundColor = selected ? Color.FromArgb("#62358B") : Surface;
-        SemanticProperties.SetDescription(button, selected ? enabledDescription : disabledDescription);
+        button.BorderColor = selected ? Color.FromArgb("#C084FC") : BorderColor;
+        SemanticProperties.SetDescription(button, desc);
+        ToolTipProperties.SetText(button, desc);
     }
 
     private static Border Bar(View content, Thickness margin, Thickness padding) => new()
@@ -77,7 +109,7 @@ internal static class TextReaderChrome
         BackgroundColor = Background,
         Stroke = BorderColor,
         StrokeThickness = 1,
-        StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 20 },
+        StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 18 },
         Margin = margin,
         Padding = padding
     };

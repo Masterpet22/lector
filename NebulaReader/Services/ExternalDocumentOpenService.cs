@@ -98,7 +98,8 @@ public sealed class ExternalDocumentOpenService
                 libraryVm.StatusMessage = "No se pudo abrir el documento: " + error.Message;
             try
             {
-                await shell.DisplayAlertAsync("No se pudo abrir el documento", error.Message, "Aceptar");
+                await NebulaDialog.ShowAlertAsync(shell.CurrentPage ?? (Page)shell,
+                    "No se pudo abrir el documento", error.Message, "Aceptar");
             }
             catch (Exception alertEx)
             {

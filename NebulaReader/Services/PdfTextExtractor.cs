@@ -1,9 +1,12 @@
 using UglyToad.PdfPig;
+using UglyToad.PdfPig.Actions;
+using UglyToad.PdfPig.Annotations;
 using UglyToad.PdfPig.DocumentLayoutAnalysis;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.PageSegmenter;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.ReadingOrderDetector;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.WordExtractor;
 using UglyToad.PdfPig.Content;
+using UglyToad.PdfPig.Tokens;
 using SkiaSharp;
 
 namespace NebulaReader.Services;
@@ -18,7 +21,8 @@ public sealed record PdfTextElement(string Text, double Left, double Bottom, dou
 public sealed record PdfImageElement(byte[] Data, double Left, double Bottom, double Right, double Top,
     string MimeType = "image/png");
 public sealed record PdfTextPage(int Number, double Width, double Height,
-    IReadOnlyList<PdfTextElement> Text, IReadOnlyList<PdfImageElement> Images)
+    IReadOnlyList<PdfTextElement> Text, IReadOnlyList<PdfImageElement> Images,
+    IReadOnlyList<PdfDocumentLink>? Links = null)
 {
     public bool HasText => Text.Any(item => !string.IsNullOrWhiteSpace(item.Text));
 }
@@ -145,7 +149,141 @@ public sealed class PdfTextExtractor : IDisposable
             parts.Add(MergeLines(lines, start, lines.Length - 1));
             return parts;
         }).ToArray());
-        return new PdfTextPage(pageNumber, page.Width, page.Height, text, images);
+        var links = ExtractLinksFromPage(page, pageNumber, words);
+        return new PdfTextPage(pageNumber, page.Width, page.Height, text, images, links);
+    }
+
+    public IReadOnlyList<PdfDocumentLink> ExtractLinks(int pageNumber, PdfPageTextMap? textMap = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (pageNumber < 1 || pageNumber > PageCount) throw new ArgumentOutOfRangeException(nameof(pageNumber));
+        var page = _document.GetPage(pageNumber);
+        return ExtractLinksFromPage(page, pageNumber, words: null, textMap: textMap);
+    }
+
+    private IReadOnlyList<PdfDocumentLink> ExtractLinksFromPage(
+        UglyToad.PdfPig.Content.Page page,
+        int pageNumber,
+        Word[]? words,
+        PdfPageTextMap? textMap = null)
+    {
+        var links = new List<PdfDocumentLink>();
+
+        try
+        {
+            foreach (var annotation in page.GetAnnotations())
+            {
+                if (annotation.Type != AnnotationType.Link) continue;
+                var rect = annotation.Rectangle;
+                var left = Math.Min(rect.Left, rect.Right);
+                var right = Math.Max(rect.Left, rect.Right);
+                var bottom = Math.Min(rect.Bottom, rect.Top);
+                var top = Math.Max(rect.Bottom, rect.Top);
+                if (right - left < 1 || top - bottom < 1) continue;
+
+                var extracted = TryConvertAnnotationLink(annotation, pageNumber, left, bottom, right, top);
+                if (extracted != null) links.Add(extracted);
+            }
+        }
+        catch
+        {
+            // Un PDF con anotaciones malformadas sigue siendo legible sin bloquear texto ni renderizado.
+        }
+
+        // Respaldo: detecta URLs impresas en el texto cuando el PDF no define anotaciones /Link sobre ellas.
+        if (textMap != null)
+        {
+            foreach (var word in textMap.Words)
+            {
+                TryAddPlainTextUrlLink(links, word.Text, word.Left, word.Bottom, word.Right, word.Top);
+            }
+        }
+        else if (words != null)
+        {
+            foreach (var word in words)
+            {
+                var box = word.BoundingBox;
+                TryAddPlainTextUrlLink(links, word.Text, box.Left, box.Bottom, box.Right, box.Top);
+            }
+        }
+
+        return links;
+    }
+
+    private PdfDocumentLink? TryConvertAnnotationLink(
+        Annotation annotation,
+        int currentPageNumber,
+        double left,
+        double bottom,
+        double right,
+        double top)
+    {
+        switch (annotation.Action)
+        {
+            case UriAction uriAction when DocumentLinkHelper.TryNormalizeWebUrl(uriAction.Uri, out var url):
+                return new PdfDocumentLink(PdfLinkKind.WebUrl, left, bottom, right, top, Url: url);
+
+            case GoToAction goTo when goTo.Destination is { PageNumber: >= 1 } dest && dest.PageNumber <= PageCount:
+                return new PdfDocumentLink(PdfLinkKind.InternalPage, left, bottom, right, top,
+                    TargetPageNumber: dest.PageNumber);
+
+            case NamedAction namedAction:
+                var target = ResolveNamedPageAction(namedAction.Name, currentPageNumber);
+                if (target.HasValue)
+                    return new PdfDocumentLink(PdfLinkKind.InternalPage, left, bottom, right, top,
+                        TargetPageNumber: target.Value);
+                break;
+        }
+
+        // Respaldo de diccionario crudo para PDFs con /A /URI no resuelto por ActionProvider.
+        if (annotation.AnnotationDictionary != null &&
+            annotation.AnnotationDictionary.TryGet(NameToken.A, out DictionaryToken actionDict) &&
+            actionDict != null &&
+            actionDict.TryGet(NameToken.Uri, out var uriToken))
+        {
+            var rawUri = uriToken switch
+            {
+                StringToken str => str.Data,
+                HexToken hex => hex.Data,
+                _ => null
+            };
+            if (DocumentLinkHelper.TryNormalizeWebUrl(rawUri, out var fallbackUrl))
+                return new PdfDocumentLink(PdfLinkKind.WebUrl, left, bottom, right, top, Url: fallbackUrl);
+        }
+
+        return null;
+    }
+
+    private int? ResolveNamedPageAction(string? name, int currentPageNumber)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        return name switch
+        {
+            "NextPage" => Math.Clamp(currentPageNumber + 1, 1, PageCount),
+            "PrevPage" => Math.Clamp(currentPageNumber - 1, 1, PageCount),
+            "FirstPage" => 1,
+            "LastPage" => PageCount,
+            _ => null
+        };
+    }
+
+    private static void TryAddPlainTextUrlLink(
+        List<PdfDocumentLink> links,
+        string? text,
+        double left,
+        double bottom,
+        double right,
+        double top)
+    {
+        if (string.IsNullOrWhiteSpace(text) || right - left < 1 || top - bottom < 1) return;
+        var matches = DocumentLinkHelper.FindPlainTextUrls(text);
+        if (matches.Count == 0) return;
+
+        var url = matches[0].NormalizedUrl;
+        if (links.Any(existing => DocumentLinkHelper.Overlaps(existing, left, bottom, right, top)))
+            return;
+
+        links.Add(new PdfDocumentLink(PdfLinkKind.WebUrl, left, bottom, right, top, Url: url, Label: matches[0].RawText));
     }
 
     public PdfPageTextMap ExtractTextMap(int pageNumber)

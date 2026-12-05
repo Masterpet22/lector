@@ -22,6 +22,10 @@
     <Compile Include="..\NebulaReader\Models\BookBookmark.cs" Link="Core\BookBookmark.cs" />
     <Compile Include="..\NebulaReader\Models\EpubBookmark.cs" Link="Core\EpubBookmark.cs" />
     <Compile Include="..\NebulaReader\Models\FragmentComment.cs" Link="Core\FragmentComment.cs" />
+    <Compile Include="..\NebulaReader\Models\TextHighlight.cs" Link="Core\TextHighlight.cs" />
+    <Compile Include="..\NebulaReader\Models\PdfPageDrawing.cs" Link="Core\PdfPageDrawing.cs" />
+    <Compile Include="..\NebulaReader\Services\HighlightColors.cs" Link="Core\HighlightColors.cs" />
+    <Compile Include="..\NebulaReader\Services\PdfDrawingEngine.cs" Link="Core\PdfDrawingEngine.cs" />
     <Compile Include="..\NebulaReader\Services\FragmentCommentAnchor.cs" Link="Core\FragmentCommentAnchor.cs" />
     <Compile Include="..\NebulaReader\Models\BookReaderPreferences.cs" Link="Core\BookReaderPreferences.cs" />
     <Compile Include="..\NebulaReader\Models\ReaderLayoutMode.cs" Link="Core\ReaderLayoutMode.cs" />
@@ -76,8 +80,12 @@
     <Compile Include="..\NebulaReader\Services\CbzBookSource.cs" Link="Core\CbzBookSource.cs" />
     <Compile Include="..\NebulaReader\Services\EpubBookSource.cs" Link="Core\EpubBookSource.cs" />
     <Compile Include="..\NebulaReader\Services\ReadingTextStyle.cs" Link="Core\ReadingTextStyle.cs" />
+    <Compile Include="..\NebulaReader\Services\TextFontCatalog.cs" Link="Core\TextFontCatalog.cs" />
+    <Compile Include="..\NebulaReader\Services\OcrLanguageCatalog.cs" Link="Core\OcrLanguageCatalog.cs" />
     <Compile Include="..\NebulaReader\Services\PdfTextExtractor.cs" Link="Core\PdfTextExtractor.cs" />
+    <Compile Include="..\NebulaReader\Services\DocumentLinkHelper.cs" Link="Core\DocumentLinkHelper.cs" />
     <Compile Include="..\NebulaReader\Services\PdfPageTextMap.cs" Link="Core\PdfPageTextMap.cs" />
+    <Compile Include="..\NebulaReader\Services\PdfSelectionGeometry.cs" Link="Core\PdfSelectionGeometry.cs" />
     <Compile Include="..\NebulaReader\Services\PdfOcrModels.cs" Link="Core\PdfOcrModels.cs" />
     <Compile Include="..\NebulaReader\Services\PdfOcrCache.cs" Link="Core\PdfOcrCache.cs" />
     <Compile Include="..\NebulaReader\Services\PdfAdaptiveHtmlBuilder.cs" Link="Core\PdfAdaptiveHtmlBuilder.cs" />

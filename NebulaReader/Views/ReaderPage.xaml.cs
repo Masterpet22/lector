@@ -110,7 +110,14 @@ public partial class ReaderPage : ContentPage
     private float CanvasPixelWidth => _readerSurfaceView.CanvasSize.Width;
     private float CanvasPixelHeight => _readerSurfaceView.CanvasSize.Height;
 
-    private void InvalidateCanvasSurface() => _readerSurfaceView.InvalidateSurface();
+    private void InvalidateCanvasSurface()
+    {
+        _readerSurfaceView.InvalidateSurface();
+#if WINDOWS
+        ScheduleWindowsPdfOverlaySync();
+        ScheduleWindowsPdfDrawingSync();
+#endif
+    }
 
     private ReaderViewModel? ViewModel => BindingContext as ReaderViewModel;
 
@@ -151,6 +158,7 @@ public partial class ReaderPage : ContentPage
 #endif
         ConfigureSurfaceView();
         InitializePdfText(database, ocr);
+        InitializePdfDrawing();
         BindingContext = viewModel;
         viewModel.PageContentReady += OnPageContentReady;
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
@@ -191,6 +199,9 @@ public partial class ReaderPage : ContentPage
 
     private void DrawOcrHighlight(SKCanvas canvas, int pageIndex, SKRect destination)
     {
+#if WINDOWS
+        return;
+#else
         if (_ocrHighlight?.PageNumber != pageIndex + 1 || _ocrHighlightPageWidth <= 0 ||
             _ocrHighlightPageHeight <= 0) return;
         var box = PdfOcrPageComposer.BoundsForRange(_ocrHighlight,
@@ -209,6 +220,7 @@ public partial class ReaderPage : ContentPage
         var rectangle = new SKRect(left, top, right, bottom);
         canvas.DrawRect(rectangle, fill);
         canvas.DrawRect(rectangle, border);
+#endif
     }
 
     private void ConfigureSurfaceView()
@@ -247,6 +259,18 @@ public partial class ReaderPage : ContentPage
         {
             StopFlingInertia();
             _isActivelyInteracting = false;
+            ExitPdfDrawingMode();
+            ClearPdfSelection();
+        }
+        if (e.PropertyName is nameof(ReaderViewModel.IsReadingOptionsVisible) && ViewModel?.IsReadingOptionsVisible == true)
+        {
+            ExitPdfDrawingMode();
+            ClearPdfSelection();
+        }
+        if (e.PropertyName is nameof(ReaderViewModel.IsNavigationOverlayVisible) && ViewModel?.IsNavigationOverlayVisible == true)
+        {
+            ExitPdfDrawingMode();
+            ClearPdfSelection();
         }
         if (e.PropertyName is nameof(ReaderViewModel.CurrentPageNumber)
             or nameof(ReaderViewModel.SliderMaximum)
@@ -255,7 +279,11 @@ public partial class ReaderPage : ContentPage
         {
             MainThread.BeginInvokeOnMainThread(() =>
             {
-                if (!AppLifetime.IsShuttingDown) SyncSliderFromViewModel();
+                if (!AppLifetime.IsShuttingDown)
+                {
+                    SyncSliderFromViewModel();
+                    UpdatePdfOcrControls();
+                }
             });
         }
 
@@ -284,7 +312,19 @@ public partial class ReaderPage : ContentPage
             InvalidateCanvasSurface();
         }
         if (e.PropertyName is nameof(ReaderViewModel.CurrentPageIndex) or nameof(ReaderViewModel.CurrentBook))
-            MainThread.BeginInvokeOnMainThread(async () => await RefreshPdfTextPageAsync());
+        {
+            MainThread.BeginInvokeOnMainThread(async () =>
+            {
+                if (!AppLifetime.IsShuttingDown)
+                {
+                    ResetPdfDrawingCacheIfBookChanged();
+                    if (ViewModel?.CurrentBook?.Format == BookFormat.Pdf)
+                        EnsurePageDrawingLoaded(ViewModel.CurrentPageIndex + 1);
+                    SyncPdfDrawingToolbarUi();
+                    await RefreshPdfTextPageAsync();
+                }
+            });
+        }
     }
 
     protected override void OnAppearing()
@@ -307,13 +347,6 @@ public partial class ReaderPage : ContentPage
         InvalidateCanvasSurface();
         ScheduleHudHide();
         _ = RefreshPdfTextPageAsync();
-    }
-
-    private void RevealHud()
-    {
-        if (ViewModel is not { } vm || vm.IsNavigationOverlayVisible || vm.IsReadingLocked) return;
-        vm.IsHudVisible = true;
-        ScheduleHudHide();
     }
 
     private void ScheduleHudHide()
@@ -387,8 +420,10 @@ public partial class ReaderPage : ContentPage
         _activeContentBounds = SKRect.Empty;
         ViewModel?.UpdateViewportSize(width, height);
         UpdateAdaptiveHudLayout(width, height);
+        _pdfSearchPanel?.SetAvailableHeight(height);
         ClampPan();
         InvalidateCanvasSurface();
+        SchedulePdfSelectionMenuReposition();
     }
 
     private void UpdateAdaptiveHudLayout(double width, double height)
@@ -413,6 +448,11 @@ public partial class ReaderPage : ContentPage
         ReadingOptionsPanel.Margin = new Thickness(safe.Left, 8 + safe.Top, 8 + safe.Right, 8 + safe.Bottom);
         ReadingOptionsPanel.WidthRequest = Math.Min(340, Math.Max(0, width - safe.Left - safe.Right - 16));
         BookmarksPanel.Margin = new Thickness(safe.Left, safe.Top, safe.Right, safe.Bottom);
+        PdfSearchHost.Margin = new Thickness(8 + safe.Left, (isCompactHeight ? 58 : 72) + safe.Top, 8 + safe.Right, 0);
+        PdfNotesHost.Margin = new Thickness(16 + safe.Left, (isCompactHeight ? 62 : 76) + safe.Top, 16 + safe.Right, 92 + safe.Bottom);
+        PdfOcrBanner.Margin = new Thickness(12 + safe.Left, 0, 12 + safe.Right, (isCompactHeight ? 128 : 176) + safe.Bottom);
+        if (PdfDrawingToolbar != null)
+            PdfDrawingToolbar.Margin = new Thickness(10 + safe.Left, 0, 10 + safe.Right, 12 + safe.Bottom);
         UnlockButton.Margin = new Thickness(0, 0, 20 + safe.Right, 20 + safe.Bottom);
         var thumbnailSpan = ResponsiveLayout.GetColumnCount(width - safe.Left - safe.Right - 30, 140, 10, 8);
         if (ThumbnailGridLayout.Span != thumbnailSpan)
@@ -524,6 +564,8 @@ public partial class ReaderPage : ContentPage
         // PDF pages may contain illustrations and scans. Keep their pixels untouched.
         var filterPaint = vm.CurrentBook?.Format == BookFormat.Pdf
             ? null : GetCachedFilterPaint(vm.VisualFilter);
+
+        BeginRenderVisiblePdfPageRects();
 
         if (vm.IsContinuousVertical)
         {
@@ -811,12 +853,15 @@ public partial class ReaderPage : ContentPage
                 if (bottomY >= 0 && prevTopY <= canvasHeight)
                 {
                     var x = (canvasWidth - drawnWidth) / 2f;
+                    var prevDest = new SKRect(x, prevTopY, x + drawnWidth, bottomY);
                     DrawSurfaceBitmapOrImage(
                         canvas,
                         image,
                         prevBitmap,
-                        new SKRect(x, prevTopY, x + drawnWidth, bottomY),
+                        prevDest,
                         paint);
+                    DrawOcrHighlight(canvas, prevIdx, prevDest);
+                    DrawPdfTextOverlays(canvas, prevIdx, prevDest);
                 }
             });
 
@@ -909,6 +954,7 @@ public partial class ReaderPage : ContentPage
 
         ClampPan(canvasWidth, canvasHeight);
         InvalidateCanvasSurface();
+        SchedulePdfSelectionMenuReposition();
     }
 
     private void ApplyPanDelta(float deltaXPx, float deltaYPx)
@@ -957,6 +1003,7 @@ public partial class ReaderPage : ContentPage
         }
 
         InvalidateCanvasSurface();
+        SchedulePdfSelectionMenuReposition();
     }
 
     private void ScrollContinuousVertical(float deltaScrollPx)
@@ -1004,6 +1051,7 @@ public partial class ReaderPage : ContentPage
         }
 
         InvalidateCanvasSurface();
+        SchedulePdfSelectionMenuReposition();
     }
 
     private void ResetZoomAndVerticalPosition()
@@ -1266,7 +1314,12 @@ public partial class ReaderPage : ContentPage
 
     private void OnPanUpdated(object? sender, PanUpdatedEventArgs e)
     {
-        if (_pdfSelectionMode) return;
+        if (IsPdfDrawingMode) return;
+#if WINDOWS
+        if (IsPdfSelectionDragging || HasPendingPdfMouseSelection) return;
+#else
+        if (IsPdfSelectionDragging) return;
+#endif
         var vm = ViewModel;
         if (vm == null || vm.IsReadingLocked) return;
 
@@ -1387,7 +1440,7 @@ public partial class ReaderPage : ContentPage
 
     private void OnDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (_pdfSelectionMode) return;
+        if (IsPdfDrawingMode || IsPdfSelectionDragging) return;
         var vm = ViewModel;
         if (vm?.IsReadingLocked == true) return;
         var canvasWidth = CanvasPixelWidth;
@@ -1425,7 +1478,12 @@ public partial class ReaderPage : ContentPage
 
     private void OnSingleTapped(object? sender, TappedEventArgs e)
     {
-        if (_pdfSelectionMode) return;
+        if (IsPdfDrawingMode || IsPdfSelectionDragging || WasPdfSelectionJustFinished()) return;
+        if (HasPdfSelection || HasActivePdfHighlightEdit)
+        {
+            ClearPdfSelection();
+            return;
+        }
         var vm = ViewModel;
         if (vm == null || vm.IsReadingLocked || _readerSurfaceView.Width <= 0) return;
 
@@ -1435,6 +1493,16 @@ public partial class ReaderPage : ContentPage
         if (!pos.HasValue)
         {
             vm.ToggleHudCommand.Execute(null);
+            return;
+        }
+
+        if (TryOpenPdfHighlightAtDip(pos.Value.X, pos.Value.Y))
+        {
+            return;
+        }
+
+        if (TryActivatePdfLinkAtDip(pos.Value.X, pos.Value.Y))
+        {
             return;
         }
 
@@ -1585,9 +1653,11 @@ public partial class ReaderPage : ContentPage
 
     protected override bool OnBackButtonPressed()
     {
+        if (NebulaDialog.TryDismissActive()) return true;
         if (_pdfSearchPanel?.IsVisible == true) { _pdfSearchPanel.Hide(); PdfSearchHost.IsVisible = false; return true; }
         if (_pdfNotesPanel?.IsVisible == true) { _pdfNotesPanel.Hide(); PdfNotesHost.IsVisible = false; return true; }
-        if (_pdfSelectionMode) { ExitPdfSelectionMode(); return true; }
+        if (IsPdfDrawingMode) { ExitPdfDrawingMode(); return true; }
+        if (HasPdfSelection || HasActivePdfHighlightEdit) { ClearPdfSelection(); return true; }
         if (ViewModel is not { } vm) return base.OnBackButtonPressed();
         if (vm.IsReadingLocked) return true;
         if (vm.IsReadingOptionsVisible)
@@ -1640,6 +1710,7 @@ public partial class ReaderPage : ContentPage
 
     private void StopTransientActivities()
     {
+        StopPdfDrawingActivities();
         StopPdfTextActivities();
         _unlockButtonHideCts?.Cancel();
         _unlockButtonHideCts?.Dispose();

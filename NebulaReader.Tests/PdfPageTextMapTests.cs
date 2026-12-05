@@ -52,4 +52,152 @@ public sealed class PdfPageTextMapTests
         Assert.Equal(2, map.ClosestWord(45, 680));
         Assert.Single(DocumentTextSearch.FindMatches(map.Text, "linea segunda", 1));
     }
+
+    [Fact]
+    public void ScreenAndPdfMappingStaysAlignedAcrossZoomPanAndViewportRotation()
+    {
+        var map = new PdfPageTextMap(600, 800,
+        [
+            ("Hola", 60, 700, 120, 718),
+            ("mundo", 130, 700, 210, 718),
+            ("segunda", 60, 670, 150, 688),
+            ("línea", 160, 670, 220, 688)
+        ]);
+
+        // Test both portrait and landscape (rotated) canvases with zoom and pan.
+        (float W, float H, float Zoom, float PanX, float PanY, float DestL, float DestT, float DestW, float DestH)[] viewports =
+        [
+            (1080, 2400, 1.0f, 0f, 0f, 90, 560, 900, 1200),
+            (1080, 2400, 2.5f, -140f, 220f, 90, 560, 900, 1200),
+            (2400, 1080, 1.8f, 180f, -95f, 840, 60, 720, 960)
+        ];
+
+        foreach (var vp in viewports)
+        {
+            var (sx, sy) = PdfSelectionGeometry.PdfToScreen(170, 709, vp.W, vp.H, vp.Zoom, vp.PanX, vp.PanY,
+                vp.DestL, vp.DestT, vp.DestW, vp.DestH, map.Width, map.Height);
+            var (rx, ry) = PdfSelectionGeometry.ScreenToPdf(sx, sy, vp.W, vp.H, vp.Zoom, vp.PanX, vp.PanY,
+                vp.DestL, vp.DestT, vp.DestW, vp.DestH, map.Width, map.Height);
+            Assert.InRange(Math.Abs(rx - 170), 0, 0.2);
+            Assert.InRange(Math.Abs(ry - 709), 0, 0.2);
+
+            var scaleX = vp.DestW / map.Width * vp.Zoom;
+            var scaleY = vp.DestH / map.Height * vp.Zoom;
+            Assert.Equal(1, PdfSelectionGeometry.TryHitWord(map, rx, ry, scaleX, scaleY, 16));
+
+            // Empty margin far from text should not start direct selection.
+            var (emptyX, emptyY) = PdfSelectionGeometry.ScreenToPdf(vp.DestL + 5, vp.DestT + vp.DestH - 5,
+                vp.W, vp.H, vp.Zoom, vp.PanX, vp.PanY,
+                vp.DestL, vp.DestT, vp.DestW, vp.DestH, map.Width, map.Height);
+            Assert.Equal(-1, PdfSelectionGeometry.TryHitWord(map, emptyX, emptyY, scaleX, scaleY, 12));
+
+            // Start and end touch handles hit accurately after zoom/pan/rotation.
+            var startPt = PdfSelectionGeometry.PdfToScreen(60, 700, vp.W, vp.H, vp.Zoom, vp.PanX, vp.PanY,
+                vp.DestL, vp.DestT, vp.DestW, vp.DestH, map.Width, map.Height);
+            var endPt = PdfSelectionGeometry.PdfToScreen(220, 670, vp.W, vp.H, vp.Zoom, vp.PanX, vp.PanY,
+                vp.DestL, vp.DestT, vp.DestW, vp.DestH, map.Width, map.Height);
+            Assert.Equal(PdfSelectionHandle.Start, PdfSelectionGeometry.HitTestHandle(
+                map, 0, 3, startPt.ScreenX, startPt.ScreenY + 8, vp.W, vp.H, vp.Zoom, vp.PanX, vp.PanY,
+                vp.DestL, vp.DestT, vp.DestW, vp.DestH, 36));
+            Assert.Equal(PdfSelectionHandle.End, PdfSelectionGeometry.HitTestHandle(
+                map, 0, 3, endPt.ScreenX, endPt.ScreenY + 8, vp.W, vp.H, vp.Zoom, vp.PanX, vp.PanY,
+                vp.DestL, vp.DestT, vp.DestW, vp.DestH, 36));
+        }
+    }
+
+    [Fact]
+    public void ComputesCompactMenuPositionAboveOrBelowWithinSafeBounds()
+    {
+        // Standard mid-page selection: menu appears centered above the selection.
+        var (x1, y1) = PdfSelectionGeometry.ComputeMenuPosition(
+            selLeft: 120, selTop: 300, selRight: 280, selBottom: 340,
+            viewWidth: 420, viewHeight: 800, menuWidth: 300, menuHeight: 48,
+            safeLeft: 0, safeTop: 32, safeRight: 0, safeBottom: 24);
+        Assert.Equal(50, x1);
+        Assert.Equal(240, y1);
+
+        // Selection near the top safe area: flips cleanly below the selection.
+        var (x2, y2) = PdfSelectionGeometry.ComputeMenuPosition(
+            selLeft: 10, selTop: 48, selRight: 90, selBottom: 72,
+            viewWidth: 420, viewHeight: 800, menuWidth: 300, menuHeight: 48,
+            safeLeft: 8, safeTop: 36, safeRight: 8, safeBottom: 24);
+        Assert.Equal(18, x2); // clamped to safeLeft + margin (8 + 10)
+        Assert.Equal(100, y2); // selBottom + belowGap (72 + 28)
+
+        // Selection near the right edge: clamped within viewWidth - safeRight - menuWidth - margin.
+        var (x3, _) = PdfSelectionGeometry.ComputeMenuPosition(
+            selLeft: 350, selTop: 400, selRight: 410, selBottom: 424,
+            viewWidth: 420, viewHeight: 800, menuWidth: 300, menuHeight: 48,
+            safeLeft: 0, safeTop: 24, safeRight: 10, safeBottom: 24);
+        Assert.Equal(100, x3);
+    }
+
+    [Fact]
+    public void MovesKeyboardSelectionAcrossLinesAndTogglesSessionHighlights()
+    {
+        var ocr = new PdfOcrResult(3, "es", PdfOcrCache.CacheVersion,
+        [
+            new PdfOcrLine("uno dos", 40, 700, 180, 716,
+            [
+                new PdfOcrWord("uno", 40, 700, 100, 716),
+                new PdfOcrWord("dos", 110, 700, 180, 716)
+            ]),
+            new PdfOcrLine("tres cuatro", 40, 672, 200, 688,
+            [
+                new PdfOcrWord("tres", 40, 672, 100, 688),
+                new PdfOcrWord("cuatro", 110, 672, 200, 688)
+            ])
+        ]);
+        var map = PdfPageTextMap.FromOcr(600, 800, ocr);
+
+        Assert.Equal(3, PdfSelectionGeometry.MoveWordVertical(map, 1, +1));
+        Assert.Equal(0, PdfSelectionGeometry.MoveWordVertical(map, 2, -1));
+
+        var selection = map.Selection(1, 2);
+        Assert.NotNull(selection);
+        var highlights = new List<PdfSessionHighlight>();
+        Assert.True(PdfSelectionGeometry.ToggleHighlight(highlights, 3, map,
+            selection.Value.Start, selection.Value.Length, selection.Value.Text));
+        var stored = Assert.Single(highlights);
+        Assert.Equal("dos tres", stored.Quote);
+        Assert.Equal(2, stored.Boxes.Count);
+
+        // Toggling overlapping selection removes the highlight cleanly.
+        Assert.False(PdfSelectionGeometry.ToggleHighlight(highlights, 3, map,
+            selection.Value.Start, selection.Value.Length, selection.Value.Text));
+        Assert.Empty(highlights);
+    }
+
+    [Fact]
+    public void MergesSameLineWordBoxesIntoContinuousStripsWithoutBridgingLinesOrColumns()
+    {
+        var map = new PdfPageTextMap(600, 800,
+        [
+            ("Reyes", 100, 700, 145, 714),
+            ("Elfos", 151, 700, 190, 715),
+            ("bajo", 196, 698, 228, 715),
+            ("Siete", 60, 678, 98, 692),
+            ("para", 104, 676, 138, 690),
+            ("Col2", 340, 678, 390, 692)
+        ]);
+
+        var boxes = PdfSelectionGeometry.MergeLineBoxes(map.Words);
+        Assert.Equal(3, boxes.Count);
+
+        // Line 1: "Reyes Elfos bajo" merged into one continuous band with unified height.
+        Assert.Equal(100, boxes[0].Left);
+        Assert.Equal(228, boxes[0].Right);
+        Assert.Equal(698, boxes[0].Bottom);
+        Assert.Equal(715, boxes[0].Top);
+
+        // Line 2 (left column): "Siete para" merged into one continuous band.
+        Assert.Equal(60, boxes[1].Left);
+        Assert.Equal(138, boxes[1].Right);
+        Assert.Equal(676, boxes[1].Bottom);
+        Assert.Equal(692, boxes[1].Top);
+
+        // Column 2 word across a wide gutter stays separate.
+        Assert.Equal(340, boxes[2].Left);
+        Assert.Equal(390, boxes[2].Right);
+    }
 }

@@ -32,6 +32,9 @@ public partial class ReaderPage
 
     private bool _isPointerDragging;
     private bool _pdfPointerSelecting;
+    private int _pdfPendingMouseWord = -1;
+    private bool HasPendingPdfMouseSelection => _pdfPendingMouseWord >= 0 || _pdfPointerSelecting;
+    private Windows.Foundation.Point _pdfPendingMouseDownDip;
     private Windows.Foundation.Point _lastDragDip;
     private UIElement? _attachedNativeElement;
     private UIElement? _attachedWindowRoot;
@@ -39,7 +42,6 @@ public partial class ReaderPage
     private SubclassProc? _windowSubclassProc;
     private long _lastVolumePreviewKeyTimestamp;
     private bool _vsyncRunning;
-    private DateTime _lastHudRevealUtc;
 
     private partial void AttachPlatformInput(View surfaceView)
     {
@@ -58,7 +60,6 @@ public partial class ReaderPage
         {
             _attachedWindowRoot = rootElement;
             rootElement.PreviewKeyDown += OnWindowPreviewKeyDown;
-            rootElement.PointerMoved += OnWindowPointerMoved;
         }
 
         if (nativeWindow != null)
@@ -94,7 +95,6 @@ public partial class ReaderPage
         if (_attachedWindowRoot != null)
         {
             _attachedWindowRoot.PreviewKeyDown -= OnWindowPreviewKeyDown;
-            _attachedWindowRoot.PointerMoved -= OnWindowPointerMoved;
             _attachedWindowRoot = null;
         }
     }
@@ -170,6 +170,12 @@ public partial class ReaderPage
 
     private void OnWindowPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (NebulaDialog.HasActive)
+        {
+            if (e.Key == VirtualKey.Escape && NebulaDialog.TryDismissActive())
+                e.Handled = true;
+            return;
+        }
         var vm = ViewModel;
         if (vm == null) return;
         if (e.Key is VolumeUpVirtualKey or VolumeDownVirtualKey
@@ -187,32 +193,70 @@ public partial class ReaderPage
             e.Handled = true;
             return;
         }
-        if (_pdfSelectionMode)
+        var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(CoreVirtualKeyStates.Down);
+        var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(CoreVirtualKeyStates.Down);
+
+        if (ctrl && e.Key == VirtualKey.F && TryHandlePdfSelectionKey(PdfSelectionKeyAction.Search, false))
         {
-            var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
-                .HasFlag(CoreVirtualKeyStates.Down);
-            var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
-                .HasFlag(CoreVirtualKeyStates.Down);
-            if (ctrl && e.Key == VirtualKey.C)
+            e.Handled = true;
+            return;
+        }
+        if (IsPdfAuxiliaryPanelOpen)
+        {
+            if (e.Key == VirtualKey.Escape)
             {
-                _ = CopyPdfSelectionAsync();
+                OnBackButtonPressed();
+                e.Handled = true;
+            }
+            return;
+        }
+        if (IsPdfDrawingMode)
+        {
+            if (e.Key == VirtualKey.Escape)
+            {
+                ExitPdfDrawingMode();
+                e.Handled = true;
+                return;
+            }
+            if (ctrl && e.Key == VirtualKey.Z)
+            {
+                if (shift ? RedoPdfDrawing() : UndoPdfDrawing())
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            if (ctrl && e.Key == VirtualKey.Y && RedoPdfDrawing())
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+        if (HasPdfSelection || HasActivePdfHighlightEdit)
+        {
+            if (ctrl && e.Key == VirtualKey.C && TryHandlePdfSelectionKey(PdfSelectionKeyAction.Copy, false))
+            {
                 e.Handled = true;
                 return;
             }
             if (e.Key == VirtualKey.Escape)
             {
-                ExitPdfSelectionMode();
+                ClearPdfSelection();
                 e.Handled = true;
                 return;
             }
-            if (e.Key is VirtualKey.Left or VirtualKey.Right && _pdfTextMap is { Words.Count: > 0 } map)
+            var keyAction = e.Key switch
             {
-                var next = Math.Clamp((_pdfSelectionEnd < 0 ? 0 : _pdfSelectionEnd) +
-                    (e.Key == VirtualKey.Left ? -1 : 1), 0, map.Words.Count - 1);
-                if (!shift || _pdfSelectionStart < 0) _pdfSelectionStart = next;
-                _pdfSelectionEnd = next;
-                UpdatePdfTextButtons();
-                InvalidateCanvasSurface();
+                VirtualKey.Left => PdfSelectionKeyAction.Left,
+                VirtualKey.Right => PdfSelectionKeyAction.Right,
+                VirtualKey.Up when shift => PdfSelectionKeyAction.Up,
+                VirtualKey.Down when shift => PdfSelectionKeyAction.Down,
+                _ => (PdfSelectionKeyAction?)null
+            };
+            if (keyAction is { } action && TryHandlePdfSelectionKey(action, shift))
+            {
                 e.Handled = true;
                 return;
             }
@@ -320,13 +364,6 @@ public partial class ReaderPage
         }
     }
 
-    private void OnWindowPointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if ((DateTime.UtcNow - _lastHudRevealUtc).TotalMilliseconds < 300) return;
-        _lastHudRevealUtc = DateTime.UtcNow;
-        RevealHud();
-    }
-
     private Microsoft.UI.Xaml.Window? GetNativeWindow()
     {
         return (this.Window?.Handler?.PlatformView ?? Microsoft.Maui.Controls.Application.Current?.Windows.FirstOrDefault()?.Handler?.PlatformView) as Microsoft.UI.Xaml.Window;
@@ -389,15 +426,58 @@ public partial class ReaderPage
         if (sender is not UIElement element) return;
 
         var point = e.GetCurrentPoint(element);
-        if (!point.Properties.IsLeftButtonPressed) return;
-        if (_pdfSelectionMode)
+        if (IsPdfDrawingMode)
         {
-            var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
-                .HasFlag(CoreVirtualKeyStates.Down);
-            _pdfPointerSelecting = SelectPdfWordAt((float)(point.Position.X * DipToPixelScale()),
-                (float)(point.Position.Y * DipToPixelScale()), shift);
-            if (_pdfPointerSelecting) { element.CapturePointer(e.Pointer); e.Handled = true; }
+            var isPrimary = point.Properties.IsLeftButtonPressed ||
+                point.PointerDeviceType is PointerDeviceType.Pen or PointerDeviceType.Touch;
+            if (!isPrimary) return;
+            var scale = DipToPixelScale();
+            if (BeginPdfDrawingStroke((float)(point.Position.X * scale), (float)(point.Position.Y * scale),
+                    forceEraser: point.Properties.IsEraser))
+            {
+                element.CapturePointer(e.Pointer);
+                e.Handled = true;
+            }
             return;
+        }
+        if (!point.Properties.IsLeftButtonPressed) return;
+        _pdfPendingMouseWord = -1;
+
+        if (CanDirectlySelectPdfText())
+        {
+            var scale = DipToPixelScale();
+            var px = (float)(point.Position.X * scale);
+            var py = (float)(point.Position.Y * scale);
+
+            if (HasPdfSelection)
+            {
+                var handle = HitTestPdfSelectionHandle(px, py);
+                if (handle != Services.PdfSelectionHandle.None)
+                {
+                    BeginPdfHandleDrag(handle);
+                    _pdfPointerSelecting = true;
+                    element.CapturePointer(e.Pointer);
+                    e.Handled = true;
+                    return;
+                }
+                var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+                    .HasFlag(CoreVirtualKeyStates.Down);
+                if (shift && ExtendPdfSelectionAt(px, py))
+                {
+                    _pdfPointerSelecting = true;
+                    element.CapturePointer(e.Pointer);
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            var hitWord = TryHitPdfWordAt(px, py, maxDipDistance: 12);
+            if (hitWord >= 0)
+            {
+                _pdfPendingMouseWord = hitWord;
+                _pdfPendingMouseDownDip = point.Position;
+                return;
+            }
         }
 
         if (!CanPanContent() && !(ViewModel?.IsContinuousVertical ?? false))
@@ -415,15 +495,51 @@ public partial class ReaderPage
     private void OnNativePointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (ViewModel?.IsReadingLocked == true) return;
-        if (_pdfPointerSelecting && sender is UIElement pdfElement)
+        if (IsPdfStrokeInProgress && sender is UIElement drawElement)
         {
-            var pdfPoint = e.GetCurrentPoint(pdfElement);
-            SelectPdfWordAt((float)(pdfPoint.Position.X * DipToPixelScale()),
-                (float)(pdfPoint.Position.Y * DipToPixelScale()), true);
+            var scale = DipToPixelScale();
+            var intermediates = e.GetIntermediatePoints(drawElement);
+            for (var i = intermediates.Count - 1; i >= 0; i--)
+            {
+                var pt = intermediates[i].Position;
+                MovePdfDrawingStroke((float)(pt.X * scale), (float)(pt.Y * scale));
+            }
             e.Handled = true;
             return;
         }
-        OnWindowPointerMoved(sender, e);
+        if (_pdfPointerSelecting && sender is UIElement pdfElement)
+        {
+            var pdfPoint = e.GetCurrentPoint(pdfElement);
+            var scale = DipToPixelScale();
+            ExtendPdfSelectionAt((float)(pdfPoint.Position.X * scale), (float)(pdfPoint.Position.Y * scale));
+            e.Handled = true;
+            return;
+        }
+        if (_pdfPendingMouseWord >= 0 && sender is UIElement pendingElement)
+        {
+            var pt = e.GetCurrentPoint(pendingElement);
+            if (!pt.Properties.IsLeftButtonPressed)
+            {
+                _pdfPendingMouseWord = -1;
+            }
+            else
+            {
+                var dragDx = pt.Position.X - _pdfPendingMouseDownDip.X;
+                var dragDy = pt.Position.Y - _pdfPendingMouseDownDip.Y;
+                if (dragDx * dragDx + dragDy * dragDy >= 25.0)
+                {
+                    var anchor = _pdfPendingMouseWord;
+                    _pdfPendingMouseWord = -1;
+                    _pdfPointerSelecting = true;
+                    BeginDirectPdfSelectionAtWord(anchor, fromTouch: false);
+                    var scale = DipToPixelScale();
+                    ExtendPdfSelectionAt((float)(pt.Position.X * scale), (float)(pt.Position.Y * scale));
+                    pendingElement.CapturePointer(e.Pointer);
+                    e.Handled = true;
+                    return;
+                }
+            }
+        }
         if (!_isPointerDragging || sender is not UIElement element) return;
 
         var point = e.GetCurrentPoint(element);
@@ -438,10 +554,19 @@ public partial class ReaderPage
 
     private void OnNativePointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        _pdfPendingMouseWord = -1;
+        if (IsPdfStrokeInProgress)
+        {
+            if (sender is UIElement drawElement) drawElement.ReleasePointerCapture(e.Pointer);
+            EndPdfDrawingStroke();
+            e.Handled = true;
+            return;
+        }
         if (_pdfPointerSelecting)
         {
             _pdfPointerSelecting = false;
             if (sender is UIElement pdfElement) pdfElement.ReleasePointerCapture(e.Pointer);
+            FinishPdfSelectionDrag();
             e.Handled = true;
             return;
         }

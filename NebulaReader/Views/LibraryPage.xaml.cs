@@ -166,6 +166,17 @@ public partial class LibraryPage : ContentPage
 
     protected override bool OnBackButtonPressed()
     {
+        if (NebulaDialog.TryDismissActive()) return true;
+        if (NebulaDialogOverlay.IsVisible)
+        {
+            _nebulaDialogTcs?.TrySetResult(null);
+            return true;
+        }
+        if (TagPickerOverlay.IsVisible)
+        {
+            _tagPickerTcs?.TrySetResult(null);
+            return true;
+        }
         if (ViewModel.IsSelectionMode)
         {
             ViewModel.ClearSelection();
@@ -1169,6 +1180,8 @@ public partial class LibraryPage : ContentPage
         }
 
         TagPickerOverlay.IsVisible = true;
+        using var tagDismissReg = NebulaDialog.DismissCoordinator.Push(() =>
+            MainThread.BeginInvokeOnMainThread(() => tcs.TrySetResult(null)));
         try
         {
             await TagPickerScrollView.ScrollToAsync(0, 0, false);
@@ -1308,30 +1321,23 @@ public partial class LibraryPage : ContentPage
 
     private Border CreateDialogOptionCard(string label, Color bg, Color border, Color textColor, Color hoverBg, Color hoverBorder)
     {
-        var card = new Border
+        var grid = new Grid
         {
-            BackgroundColor = bg,
-            Stroke = border,
-            StrokeThickness = 1,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
-            Padding = new Thickness(14, 11),
-            Content = new Grid
+            ColumnDefinitions =
+            [
+                new ColumnDefinition(GridLength.Star),
+                new ColumnDefinition(GridLength.Auto)
+            ],
+            Children =
             {
-                ColumnDefinitions =
-                [
-                    new ColumnDefinition(GridLength.Star),
-                    new ColumnDefinition(GridLength.Auto)
-                ],
-                Children =
+                new Label
                 {
-                    new Label
-                    {
-                        Text = label,
-                        TextColor = textColor,
-                        FontFamily = "OpenSansSemibold",
-                        FontSize = 13.5,
-                        VerticalOptions = LayoutOptions.Center
-                    }
+                    Text = label,
+                    TextColor = textColor,
+                    FontFamily = "OpenSansSemibold",
+                    FontSize = 13.5,
+                    VerticalOptions = LayoutOptions.Center,
+                    InputTransparent = true
                 }
             }
         };
@@ -1342,13 +1348,47 @@ public partial class LibraryPage : ContentPage
             TextColor = hoverBorder,
             FontSize = 18,
             FontAttributes = FontAttributes.Bold,
-            VerticalOptions = LayoutOptions.Center
+            VerticalOptions = LayoutOptions.Center,
+            InputTransparent = true
         };
-        ((Grid)card.Content).Add(arrow, 1, 0);
+        grid.Add(arrow, 1, 0);
 
-        var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) => _nebulaDialogTcs?.TrySetResult(label);
-        card.GestureRecognizers.Add(tap);
+        var card = new Border
+        {
+            BackgroundColor = bg,
+            Stroke = border,
+            StrokeThickness = 1,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
+            Padding = new Thickness(14, 11),
+            MinimumHeightRequest = 48,
+            Content = grid
+        };
+
+        var hitButton = new Button
+        {
+            BackgroundColor = Colors.Transparent,
+            BorderWidth = 0,
+            Padding = 0,
+            Margin = new Thickness(-14, -11),
+            MinimumHeightRequest = 48,
+            CornerRadius = 12
+        };
+        SemanticProperties.SetDescription(hitButton, label);
+        hitButton.Clicked += (_, _) => _nebulaDialogTcs?.TrySetResult(label);
+        hitButton.Focused += (_, _) =>
+        {
+            card.BackgroundColor = hoverBg;
+            card.Stroke = hoverBorder;
+            card.StrokeThickness = 2;
+        };
+        hitButton.Unfocused += (_, _) =>
+        {
+            card.BackgroundColor = bg;
+            card.Stroke = border;
+            card.StrokeThickness = 1;
+        };
+        Grid.SetColumnSpan(hitButton, 2);
+        grid.Children.Add(hitButton);
 
         var pointer = new PointerGestureRecognizer();
         pointer.PointerEntered += (_, _) =>
@@ -1358,8 +1398,11 @@ public partial class LibraryPage : ContentPage
         };
         pointer.PointerExited += (_, _) =>
         {
-            card.BackgroundColor = bg;
-            card.Stroke = border;
+            if (!hitButton.IsFocused)
+            {
+                card.BackgroundColor = bg;
+                card.Stroke = border;
+            }
         };
         card.GestureRecognizers.Add(pointer);
         return card;
@@ -1517,6 +1560,8 @@ public partial class LibraryPage : ContentPage
             NebulaDialogAcceptButton.Text = acceptText;
 
         NebulaDialogOverlay.IsVisible = true;
+        using var dismissReg = NebulaDialog.DismissCoordinator.Push(() =>
+            MainThread.BeginInvokeOnMainThread(() => tcs.TrySetResult(null)));
         try
         {
             await NebulaDialogScrollView.ScrollToAsync(0, 0, false);

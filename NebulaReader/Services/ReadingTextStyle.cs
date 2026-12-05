@@ -8,12 +8,7 @@ public static class ReadingTextStyle
 {
     public static string BuildCss(BookReaderPreferences preferences, bool fixedLayout = false)
     {
-        var family = preferences.TextFontFamily switch
-        {
-            TextFontFamily.SansSerif => "Arial,Roboto,sans-serif",
-            TextFontFamily.Monospace => "Consolas,monospace",
-            _ => "Georgia,serif"
-        };
+        var family = TextFontCatalog.GetCssFamily(preferences.TextFontFamily);
         var percent = Math.Clamp(preferences.TextFontPercent, 70, 200);
         var canvas = !fixedLayout && preferences.TextNightMode
             ? "html{background-color:#121018 !important;}" : "";
@@ -27,8 +22,11 @@ public static class ReadingTextStyle
             $"body,body p,body div,body span,body li,body blockquote,body h1,body h2,body h3," +
             $"body h4,body h5,body h6,body td,body th{{font-family:{family} !important;}}" +
             $"body{{font-size:{fontSize}rem !important;}}";
+        var links = preferences.TextNightMode
+            ? "a[href]{color:#d884ff !important;text-decoration:underline;text-underline-offset:0.15em;}"
+            : "a[href]{color:#6d28d9;text-decoration:underline;text-underline-offset:0.15em;}";
         // The selectors do not target img, svg or CSS background-image declarations.
-        return canvas + text + type +
+        return canvas + text + links + type +
             "body,body *{-webkit-user-select:text !important;user-select:text !important;}";
     }
 }

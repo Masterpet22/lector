@@ -21,13 +21,8 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 };
     private readonly Slider _unitSlider = new() { Minimum = 1, Maximum = 2,
         MinimumTrackColor = Color.FromArgb("#A443EE"), ThumbColor = Color.FromArgb("#D582FF") };
-    private readonly Slider _fractionSlider = new() { Minimum = 0, Maximum = 100,
-        MinimumTrackColor = Color.FromArgb("#A443EE"), ThumbColor = Color.FromArgb("#D582FF") };
     private readonly Label _unitSliderLabel = new() { Text = "Capítulo", FontSize = 12,
         TextColor = Colors.White, VerticalOptions = LayoutOptions.Center };
-    private readonly Grid _fractionRow = new() { ColumnDefinitions =
-        { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) },
-        ColumnSpacing = 8 };
     private readonly DocumentSearchPanel _searchPanel;
     private readonly TextSelectionBar _selectionBar;
     private readonly ReaderNotesPanel _notesPanel;
@@ -37,11 +32,12 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
     private readonly Button _zoomOut = TextReaderChrome.Icon("nebula_zoom_out.png", "Reducir página fija");
     private readonly Button _smaller = TextReaderChrome.Icon("nebula_text_smaller.png", "Reducir tamaño de letra");
     private readonly Button _larger = TextReaderChrome.Icon("nebula_text_larger.png", "Aumentar tamaño de letra");
-    private readonly Button _family = new() { Text = "Fuente" };
+    private readonly Button _family = TextReaderChrome.Labeled("Fuente", "nebula_font.png", "Elegir fuente de lectura");
     private readonly Button _night = TextReaderChrome.Icon("nebula_filter_night.png", "Activar modo nocturno");
     private readonly Button _fullScreen = TextReaderChrome.Icon("nebula_fullscreen_enter.png", "Activar pantalla completa");
     private readonly Button _optionsButton = TextReaderChrome.Icon("nebula_reading_options.png", "Abrir opciones de lectura");
     private Border? _optionsPanel;
+    private ContentView? _optionsBackdrop;
     private BookReaderPreferences _preferences = new();
     private int _fixedZoomPercent = 100;
     private EpubBookSource? _source;
@@ -57,11 +53,9 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
     private int _lastSavedChapter = -1;
     private DocumentSearchHit? _pendingSearchHit;
     private bool _unitSliderDragging;
-    private bool _fractionSliderDragging;
     private bool _settingNavigationSliders;
     private int _navigationGeneration;
     private CancellationTokenSource? _unitJumpDelay;
-    private CancellationTokenSource? _fractionJumpDelay;
 
     public EpubReaderPage(IBookSourceFactory sources, ILibraryDatabase database, IReaderSettingsService settings,
         IFullScreenService fullScreenService)
@@ -78,18 +72,39 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
 #endif
         _web.Navigating += (_, e) =>
         {
-            if (e.Url is { } url && !url.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase) &&
+            if (e.Url is not { } url) return;
+            if (DocumentLinkHelper.TryParseEpubChapterHref(url, out var targetChapter, out var fragment))
+            {
+                e.Cancel = true;
+                Dispatcher.Dispatch(async () => await NavigateToInternalEpubLinkAsync(targetChapter, fragment));
+                return;
+            }
+            if (DocumentLinkHelper.TryNormalizeWebUrl(url, out var webUrl))
+            {
+                e.Cancel = true;
+                Dispatcher.Dispatch(async () => await NebulaDialog.OpenExternalWebLinkAsync(this, webUrl));
+                return;
+            }
+            if (!url.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase) &&
                 !url.StartsWith("data:", StringComparison.OrdinalIgnoreCase) &&
-                !url.Equals("file:///android_asset/", StringComparison.OrdinalIgnoreCase)) e.Cancel = true;
+                !url.Equals("file:///android_asset/", StringComparison.OrdinalIgnoreCase) &&
+                !url.StartsWith("file:///android_asset/#", StringComparison.OrdinalIgnoreCase))
+                e.Cancel = true;
         };
         _web.Navigated += OnNavigated;
+        TextWebInteraction.SuppressNativeSelectionMenu(_web);
         _searchPanel = new DocumentSearchPanel(SearchDocumentAsync, NavigateToSearchHitAsync,
             index => _source?.Chapters.ElementAtOrDefault(index)?.Title ?? $"Capítulo {index + 1}");
-        _selectionBar = new TextSelectionBar(_web, this, AddCommentAsync);
+        _selectionBar = new TextSelectionBar(_web, this, AddCommentAsync,
+            HighlightSelectionAsync, FindOverlappingHighlightAsync, DeleteHighlightAsync);
         _notesPanel = new ReaderNotesPanel(_database, this, () => _book?.Id,
             LoadBookmarksAsync, OpenBookmarkAsync, OpenCommentAsync,
             note => _source?.Chapters.FirstOrDefault(chapter => chapter.Path == note.SpinePath)?.Title ??
-                "Capítulo no disponible");
+                "Capítulo no disponible",
+            OpenHighlightAsync,
+            hl => _source?.Chapters.FirstOrDefault(chapter => chapter.Path == hl.SpinePath)?.Title ??
+                "Capítulo no disponible",
+            RefreshChapterAnnotationsAsync);
 
         var back = TextReaderChrome.Icon("nebula_back.png", "Volver a la biblioteca");
         back.Clicked += async (_, _) => await Shell.Current.GoToAsync("..");
@@ -107,7 +122,6 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         var next = TextReaderChrome.Icon("nebula_next.png", "Siguiente capítulo o página del EPUB");
         next.Clicked += async (_, _) => await ChangeChapterAsync(1);
         SemanticProperties.SetDescription(_unitSlider, "Ir a capítulo o página del EPUB");
-        SemanticProperties.SetDescription(_fractionSlider, "Avance dentro del capítulo");
         _unitSlider.DragStarted += (_, _) => { _unitSliderDragging = true; CancelNavigationJump(); PreviewUnit(); };
         _unitSlider.ValueChanged += (_, _) =>
         {
@@ -120,37 +134,18 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
             _unitSliderDragging = false;
             _ = JumpToUnitAsync((int)Math.Round(_unitSlider.Value));
         };
-        _fractionSlider.DragStarted += (_, _) =>
-        {
-            _fractionSliderDragging = true;
-            CancelNavigationJump();
-            PreviewFraction();
-        };
-        _fractionSlider.ValueChanged += (_, _) =>
-        {
-            if (_settingNavigationSliders || _source == null) return;
-            PreviewFraction();
-            if (!_fractionSliderDragging) ScheduleFractionJump();
-        };
-        _fractionSlider.DragCompleted += (_, _) =>
-        {
-            _fractionSliderDragging = false;
-            _ = JumpToFractionAsync(_fractionSlider.Value / 100);
-        };
         var unitRow = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Auto),
             new ColumnDefinition(GridLength.Star) }, ColumnSpacing = 8 };
         unitRow.Add(_unitSliderLabel, 0, 0); unitRow.Add(_unitSlider, 1, 0);
-        _fractionRow.Add(new Label { Text = "Avance", FontSize = 12, TextColor = Colors.White,
-            VerticalOptions = LayoutOptions.Center }, 0, 0);
-        _fractionRow.Add(_fractionSlider, 1, 0);
-        var footer = TextReaderChrome.Navigation(_position, previous, next, unitRow, _fractionRow);
+        var footer = TextReaderChrome.Navigation(_position, previous, next, unitRow);
         _night.Clicked += async (_, _) => await ChangeTextStyleAsync(p => p.TextNightMode = !p.TextNightMode);
         _smaller.Clicked += async (_, _) => await ChangeTextStyleAsync(p => p.TextFontPercent = Math.Max(70, p.TextFontPercent - 10));
         _larger.Clicked += async (_, _) => await ChangeTextStyleAsync(p => p.TextFontPercent = Math.Min(200, p.TextFontPercent + 10));
         _family.Clicked += async (_, _) =>
         {
             var chosen = await TextFontPicker.ChooseAsync(this, _preferences.TextFontFamily);
-            if (chosen is { } family) await ChangeTextStyleAsync(p => p.TextFontFamily = family);
+            if (chosen is { } family && family != _preferences.TextFontFamily)
+                await ChangeTextStyleAsync(p => p.TextFontFamily = family);
         };
         var reset = TextReaderChrome.Icon("nebula_reset_book.png", "Restablecer fuente y tamaño de este libro");
         reset.Clicked += async (_, _) => await ChangeTextStyleAsync(p =>
@@ -163,7 +158,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         _zoomIn.Clicked += async (_, _) => await SetFixedZoomAsync(Math.Min(300, _fixedZoomPercent + 25));
         _zoomOut.Clicked += async (_, _) => await SetFixedZoomAsync(Math.Max(75, _fixedZoomPercent - 25));
         var search = TextReaderChrome.Icon("nebula_search.png", "Buscar en el documento");
-        search.Clicked += (_, _) => { HideOptions(); _searchPanel.Show(); };
+        search.Clicked += async (_, _) => { HideOptions(); _notesPanel.Hide(); await _selectionBar.ClearAsync(); _searchPanel.Show(); };
         _optionsPanel = TextReaderChrome.Options(search, marks, addMark, _night, _smaller,
             _larger, _family, reset, _zoomOut, _zoomIn, _fullScreen);
         var toolbar = new Grid();
@@ -173,10 +168,21 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         {
             if (args.PropertyName == nameof(IsVisible) && _selectionBar.IsVisible) HideOptions();
         };
+        _optionsBackdrop = new ContentView
+        {
+            IsVisible = false,
+            BackgroundColor = Colors.Transparent,
+            ZIndex = 10
+        };
+        var optionsBackdropTap = new TapGestureRecognizer();
+        optionsBackdropTap.Tapped += (_, _) => HideOptions();
+        _optionsBackdrop.GestureRecognizers.Add(optionsBackdropTap);
+
         var root = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto),
             new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star),
             new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto) } };
         root.Add(header, 0, 0); root.Add(_searchPanel, 0, 1); root.Add(_web, 0, 2);
+        root.Add(_optionsBackdrop, 0, 2);
         root.Add(_notesPanel, 0, 2);
         root.Add(toolbar, 0, 3); root.Add(footer, 0, 4);
         Content = root;
@@ -195,6 +201,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
 
     protected override bool OnBackButtonPressed()
     {
+        if (NebulaDialog.TryDismissActive()) return true;
         if (_optionsPanel?.IsVisible == true) { HideOptions(); return true; }
         if (_notesPanel.IsVisible) { _notesPanel.Hide(); return true; }
         if (_searchPanel.IsVisible) { _searchPanel.Hide(); return true; }
@@ -213,6 +220,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
             _notesPanel.Hide();
         }
         _optionsPanel.IsVisible = show;
+        if (_optionsBackdrop != null) _optionsBackdrop.IsVisible = show;
         TextReaderChrome.SetSelected(_optionsButton, show,
             "Cerrar opciones de lectura", "Abrir opciones de lectura");
     }
@@ -220,6 +228,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
     private void HideOptions()
     {
         if (_optionsPanel != null) _optionsPanel.IsVisible = false;
+        if (_optionsBackdrop != null) _optionsBackdrop.IsVisible = false;
         TextReaderChrome.SetSelected(_optionsButton, false,
             "Cerrar opciones de lectura", "Abrir opciones de lectura");
     }
@@ -261,7 +270,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync("No se pudo abrir el EPUB", ex.Message, "Cerrar");
+            await NebulaDialog.ShowAlertAsync(this, "No se pudo abrir el EPUB", ex.Message, "Cerrar");
             await Shell.Current.GoToAsync("..");
         }
     }
@@ -286,6 +295,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
     private async Task OpenChapterAsync(int index, int offset = 0, double fraction = 0, string? fragment = null, bool reload = false)
     {
         if (_source == null || (uint)index >= _source.PageCount) return;
+        await _selectionBar.ClearAsync();
         var sameChapter = _ready && index == _chapterIndex;
         _chapterIndex = index;
         _pendingOffset = Math.Max(0, offset);
@@ -304,7 +314,6 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         if (sameChapter && !reload)
         {
             _ready = false;
-            _fractionSlider.IsEnabled = false;
             await RestorePositionAsync(offset, fraction, fragment);
             await Task.Delay(150);
             await RestorePositionAsync(offset, fraction, fragment);
@@ -314,7 +323,6 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
             return;
         }
         _ready = false;
-        _fractionSlider.IsEnabled = false;
         _web.BackgroundColor = _preferences.TextNightMode ? Color.FromArgb("#121018") : Colors.White;
         _web.Source = new HtmlWebViewSource { Html = _source.BuildChapterHtml(index, _preferences) };
     }
@@ -333,15 +341,20 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
                 _unitSlider.IsEnabled = _source.PageCount > 1;
                 _unitSlider.Value = _chapterIndex + 1;
             }
-            if (!_fractionSliderDragging) _fractionSlider.Value = percent;
             _unitSliderLabel.Text = chapter.FixedLayout ? "Página" : "Capítulo";
-            _fractionRow.IsVisible = !chapter.FixedLayout;
-            _fractionSlider.IsEnabled = !chapter.FixedLayout && _ready;
         }
         finally { _settingNavigationSliders = false; }
-        if (!_unitSliderDragging && !_fractionSliderDragging)
+        SyncFontButtonLabel();
+        if (!_unitSliderDragging)
             _position.Text = $"{chapter.Title} · {_chapterIndex + 1}/{_source.PageCount}" +
                 (chapter.FixedLayout ? " · diseño fijo" : $" · {percent}%");
+    }
+
+    private void SyncFontButtonLabel()
+    {
+        var activeName = TextFontCatalog.GetDisplayName(_preferences.TextFontFamily);
+        _family.Text = $"Fuente: {activeName}";
+        SemanticProperties.SetDescription(_family, $"Cambiar fuente, activa: {activeName}");
     }
 
     private void PreviewUnit()
@@ -352,19 +365,10 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         _position.Text = $"{chapter.Title} · {target}/{_source.PageCount}";
     }
 
-    private void PreviewFraction()
-    {
-        if (_source == null) return;
-        _position.Text = $"{_source.Chapters[_chapterIndex].Title} · " +
-            $"{(int)Math.Round(_fractionSlider.Value)}% del capítulo";
-    }
-
     private void CancelNavigationJump()
     {
         _navigationGeneration++;
         try { _unitJumpDelay?.Cancel(); }
-        catch (ObjectDisposedException) { }
-        try { _fractionJumpDelay?.Cancel(); }
         catch (ObjectDisposedException) { }
     }
 
@@ -393,31 +397,6 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         }
     }
 
-    private void ScheduleFractionJump()
-    {
-        try { _fractionJumpDelay?.Cancel(); }
-        catch (ObjectDisposedException) { }
-        var cancellation = new CancellationTokenSource();
-        _fractionJumpDelay = cancellation;
-        _ = DebouncedFractionJumpAsync(cancellation);
-    }
-
-    private async Task DebouncedFractionJumpAsync(CancellationTokenSource cancellation)
-    {
-        try
-        {
-            await Task.Delay(400, cancellation.Token);
-            if (!_fractionSliderDragging && !cancellation.IsCancellationRequested)
-                await JumpToFractionAsync(_fractionSlider.Value / 100);
-        }
-        catch (OperationCanceledException) { }
-        finally
-        {
-            if (ReferenceEquals(_fractionJumpDelay, cancellation)) _fractionJumpDelay = null;
-            cancellation.Dispose();
-        }
-    }
-
     private async Task JumpToUnitAsync(int requestedUnit)
     {
         if (_source == null || !_loaded) return;
@@ -436,31 +415,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync("No se pudo abrir el capítulo", ex.Message, "Cerrar");
-            SyncNavigationUi(_book?.EpubScrollFraction ?? 0);
-        }
-    }
-
-    private async Task JumpToFractionAsync(double fraction)
-    {
-        if (_source == null || !_loaded || !_ready || _source.Chapters[_chapterIndex].FixedLayout) return;
-        CancelNavigationJump();
-        var generation = _navigationGeneration;
-        var target = Math.Clamp(fraction, 0, 1).ToString(CultureInfo.InvariantCulture);
-        try
-        {
-            await _web.EvaluateJavaScriptAsync("(() => {const max=Math.max(0," +
-                "document.documentElement.scrollHeight-innerHeight,document.body.scrollHeight-innerHeight);" +
-                $"window.scrollTo(0,{target}*max);return true;}})()");
-            await Task.Delay(100);
-            if (generation != _navigationGeneration || !_loaded) return;
-            var position = await ReadPositionAsync();
-            if (generation != _navigationGeneration || !_loaded) return;
-            await PersistChapterStartAsync(position.Offset, position.Fraction);
-        }
-        catch (Exception ex)
-        {
-            await DisplayAlertAsync("No se pudo ir al pasaje", ex.Message, "Cerrar");
+            await NebulaDialog.ShowAlertAsync(this, "No se pudo abrir el capítulo", ex.Message, "Cerrar");
             SyncNavigationUi(_book?.EpubScrollFraction ?? 0);
         }
     }
@@ -477,6 +432,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         if (!_loaded || _source == null) return;
         await RestorePositionAsync(_pendingOffset, _pendingFraction, _pendingFragment);
         _ready = true;
+        await RefreshChapterAnnotationsAsync();
         var position = await ReadPositionAsync();
         SyncNavigationUi(position.Fraction);
         if (_pendingSearchHit is { } hit && hit.UnitIndex == _chapterIndex)
@@ -527,6 +483,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         change(_preferences);
         TextReaderChrome.SetSelected(_night, _preferences.TextNightMode,
             "Desactivar modo nocturno", "Activar modo nocturno");
+        SyncFontButtonLabel();
         await _database.SaveReaderPreferencesAsync(_preferences);
         _pendingOffset = offset;
         _pendingFraction = fraction;
@@ -538,6 +495,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         catch { await OpenChapterAsync(_chapterIndex, offset, fraction, reload: true); }
         _web.BackgroundColor = _preferences.TextNightMode ? Color.FromArgb("#121018") : Colors.White;
         await Task.Delay(80);
+        await RefreshChapterAnnotationsAsync();
         if (offset > 0 || fraction > .001) await RestorePositionAsync(offset, fraction, null);
         var updated = await ReadPositionAsync();
         await PersistChapterStartAsync(updated.Offset, updated.Fraction);
@@ -567,6 +525,25 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
             "window.scrollTo(0,fraction*Math.max(0,document.documentElement.scrollHeight-innerHeight));return true;})()";
         try { await _web.EvaluateJavaScriptAsync(script); }
         catch { /* The chapter remains readable if WebView does not support position restoration. */ }
+    }
+
+    private async Task NavigateToInternalEpubLinkAsync(int chapterIndex, string? fragment)
+    {
+        if (_source == null || (uint)chapterIndex >= _source.PageCount) return;
+        HideOptions();
+        await _selectionBar.ClearAsync();
+        CancelNavigationJump();
+        var generation = _navigationGeneration;
+        await PersistPositionAsync(force: true);
+        if (generation != _navigationGeneration || !_loaded) return;
+        if (chapterIndex == _chapterIndex && !string.IsNullOrWhiteSpace(fragment))
+        {
+            await RestorePositionAsync(0, 0, fragment);
+            return;
+        }
+        await OpenChapterAsync(chapterIndex, fragment: fragment);
+        if (generation == _navigationGeneration && _loaded && _chapterIndex == chapterIndex)
+            await PersistChapterStartAsync();
     }
 
     private async Task ChangeChapterAsync(int step)
@@ -654,12 +631,18 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
     private async void OnContentsClicked(object? sender, EventArgs e)
     {
         HideOptions();
+        await _selectionBar.ClearAsync();
         if (_source == null) return;
+        var currentPath = _chapterIndex >= 0 && _chapterIndex < _source.Chapters.Count
+            ? _source.Chapters[_chapterIndex].Path : null;
         var items = _source.Navigation.Take(100).ToArray();
-        var labels = items.Select((item, index) => $"{index + 1}. {item.Title}").ToArray();
-        var selected = await DisplayActionSheetAsync("Índice", "Cancelar", null, labels);
-        var position = Array.IndexOf(labels, selected);
-        if (position < 0) return;
+        var options = items.Select((item, index) => new NebulaDialogOption(
+            $"{index + 1}. {item.Title}",
+            index.ToString())).ToArray();
+        var activeIndex = currentPath == null ? -1 : Array.FindIndex(items, item => item.Path == currentPath);
+        var selected = await NebulaDialog.ShowActionSheetAsync(this, "Índice", "Cancelar", options,
+            eyebrow: "CAPÍTULOS", activeValue: activeIndex >= 0 ? activeIndex.ToString() : null, icon: "nebula_contents.png");
+        if (!int.TryParse(selected, out var position) || position < 0 || position >= items.Length) return;
         var nav = items[position];
         var chapter = _source.Chapters.ToList().FindIndex(item => item.Path == nav.Path);
         if (chapter < 0) return;
@@ -724,11 +707,14 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         if (_book == null || _source == null) return;
         if (anchor.AnchorText.Length > 20000 || anchor.Quote.Length > 20000)
         {
-            await DisplayAlertAsync("Fragmento extenso", "Selecciona un fragmento más corto para comentarlo.", "Cerrar");
+            await NebulaDialog.ShowAlertAsync(this, "Fragmento extenso", "Selecciona un fragmento más corto para comentarlo.", "Cerrar");
             return;
         }
-        var comment = await DisplayPromptAsync("Comentar fragmento", $"«{anchor.Quote[..Math.Min(120, anchor.Quote.Length)]}»",
-            "Guardar", "Cancelar", maxLength: 4000);
+        var comment = await NebulaDialog.ShowPromptAsync(this, "Comentar fragmento",
+            $"«{anchor.Quote[..Math.Min(120, anchor.Quote.Length)]}»",
+            "Guardar", "Cancelar", placeholder: "Escribe tu nota o comentario…", maxLength: 4000,
+            multiline: true, eyebrow: "COMENTARIO", icon: "nebula_comment.png",
+            validate: value => string.IsNullOrWhiteSpace(value) ? "Escribe un comentario antes de guardar." : null);
         if (string.IsNullOrWhiteSpace(comment)) return;
         await _database.SaveFragmentCommentAsync(new FragmentComment
         {
@@ -738,6 +724,126 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
             Prefix = anchor.Prefix, Suffix = anchor.Suffix, Comment = comment.Trim()
         });
         await _selectionBar.ClearAsync();
+        await RefreshChapterAnnotationsAsync();
+    }
+
+    private async Task<TextHighlight?> FindOverlappingHighlightAsync(TextWebInteraction.SelectionAnchor anchor)
+    {
+        if (_book == null || _source == null) return null;
+        var spinePath = _source.Chapters[_chapterIndex].Path;
+        var highlights = (await _database.GetTextHighlightsAsync(_book.Id))
+            .Where(h => h.Format == BookFormat.Epub && h.SpinePath == spinePath).ToList();
+        if (highlights.Count == 0) return null;
+        var direct = PdfSelectionGeometry.FindOverlappingHighlight(highlights, _chapterIndex + 1,
+            anchor.Start, anchor.Length, spinePath);
+        if (direct != null) return direct;
+        var bodyText = await TextWebInteraction.ReadBodyTextAsync(_web);
+        if (string.IsNullOrEmpty(bodyText)) return null;
+        var selEnd = anchor.Start + anchor.Length;
+        foreach (var hl in highlights)
+        {
+            var located = FragmentCommentAnchor.LocateRange(bodyText, hl);
+            if (located is { Length: > 0 } && located.Value.Offset < selEnd &&
+                located.Value.Offset + located.Value.Length > anchor.Start)
+                return hl;
+        }
+        return null;
+    }
+
+    private async Task HighlightSelectionAsync(TextWebInteraction.SelectionAnchor anchor, string colorKey)
+    {
+        if (_book == null || _source == null) return;
+        if (anchor.AnchorText.Length > 20000 || anchor.Quote.Length > 20000)
+        {
+            await NebulaDialog.ShowAlertAsync(this, "Fragmento extenso", "Selecciona un fragmento más corto para resaltarlo.", "Cerrar");
+            return;
+        }
+        var existing = await FindOverlappingHighlightAsync(anchor);
+        if (existing != null)
+        {
+            existing.ColorKey = HighlightColors.Normalize(colorKey);
+            existing.UpdatedAtUtc = DateTime.UtcNow;
+            await _database.SaveTextHighlightAsync(existing);
+            await RefreshChapterAnnotationsAsync();
+            return;
+        }
+        await _database.SaveTextHighlightAsync(new TextHighlight
+        {
+            BookId = _book.Id,
+            Format = BookFormat.Epub,
+            SpinePath = _source.Chapters[_chapterIndex].Path,
+            PageNumber = _chapterIndex + 1,
+            TextOffset = anchor.Start,
+            Quote = anchor.Quote,
+            AnchorText = anchor.AnchorText,
+            Prefix = anchor.Prefix,
+            Suffix = anchor.Suffix,
+            ColorKey = HighlightColors.Normalize(colorKey)
+        });
+        await RefreshChapterAnnotationsAsync();
+    }
+
+    private async Task DeleteHighlightAsync(TextHighlight highlight)
+    {
+        if (_book == null) return;
+        await _database.DeleteTextHighlightAsync(_book.Id, highlight.Id);
+        await RefreshChapterAnnotationsAsync();
+    }
+
+    private async Task RefreshChapterAnnotationsAsync()
+    {
+        if (!_ready || _book == null || _source == null) return;
+        var bodyText = await TextWebInteraction.ReadBodyTextAsync(_web);
+        if (string.IsNullOrEmpty(bodyText)) return;
+        var spinePath = _source.Chapters[_chapterIndex].Path;
+
+        var spans = new List<TextWebInteraction.WebHighlightSpan>();
+        var highlights = (await _database.GetTextHighlightsAsync(_book.Id))
+            .Where(h => h.Format == BookFormat.Epub && h.SpinePath == spinePath);
+        foreach (var hl in highlights)
+        {
+            var range = FragmentCommentAnchor.LocateRange(bodyText, hl);
+            if (range is { Length: > 0 })
+            {
+                spans.Add(new TextWebInteraction.WebHighlightSpan(
+                    hl.Id, range.Value.Offset, range.Value.Length,
+                    HighlightColors.GetWebCss(hl.ColorKey, _preferences.TextNightMode)));
+            }
+        }
+        var comments = (await _database.GetFragmentCommentsAsync(_book.Id))
+            .Where(c => c.Format == BookFormat.Epub && c.SpinePath == spinePath);
+        foreach (var note in comments)
+        {
+            var range = FragmentCommentAnchor.LocateRange(bodyText, note.TextOffset,
+                note.AnchorText, note.Prefix, note.Suffix);
+            if (range is { Length: > 0 })
+            {
+                spans.Add(new TextWebInteraction.WebHighlightSpan(
+                    note.Id, range.Value.Offset, range.Value.Length, "", IsComment: true));
+            }
+        }
+        await TextWebInteraction.RenderAnnotationsAsync(_web, spans);
+    }
+
+    private async Task OpenHighlightAsync(TextHighlight highlight)
+    {
+        if (_source == null) return;
+        var chapter = _source.Chapters.ToList().FindIndex(item => item.Path == highlight.SpinePath);
+        if (chapter < 0)
+        {
+            await NebulaDialog.ShowAlertAsync(this, "Cita conservada", $"No se encontró el capítulo original.\n\n«{highlight.Quote}»", "Cerrar");
+            return;
+        }
+        int? offset;
+        try { offset = FragmentCommentAnchor.LocateRange(_source.ReadChapterText(chapter), highlight)?.Offset; }
+        catch { offset = null; }
+        CancelNavigationJump();
+        var generation = _navigationGeneration;
+        await PersistPositionAsync(force: true);
+        if (generation != _navigationGeneration || !_loaded) return;
+        await OpenChapterAsync(chapter, offset ?? 0);
+        if (generation != _navigationGeneration || !_loaded || _chapterIndex != chapter) return;
+        await PersistChapterStartAsync(offset ?? 0);
     }
 
     private async Task OpenCommentAsync(FragmentComment note)
@@ -746,7 +852,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         var chapter = _source.Chapters.ToList().FindIndex(item => item.Path == note.SpinePath);
         if (chapter < 0)
         {
-            await DisplayAlertAsync("Cita conservada", $"No se encontró el capítulo original.\n\n«{note.Quote}»", "Cerrar");
+            await NebulaDialog.ShowAlertAsync(this, "Cita conservada", $"No se encontró el capítulo original.\n\n«{note.Quote}»", "Cerrar");
             return;
         }
         int? offset;
@@ -759,7 +865,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         if (offset == null)
         {
             await OpenChapterAsync(chapter);
-            await DisplayAlertAsync("Cita conservada", $"El texto del libro cambió y no se pudo ubicar el fragmento.\n\n«{note.Quote}»", "Cerrar");
+            await NebulaDialog.ShowAlertAsync(this, "Cita conservada", $"El texto del libro cambió y no se pudo ubicar el fragmento.\n\n«{note.Quote}»", "Cerrar");
             return;
         }
         _pendingSearchHit = new DocumentSearchHit(chapter, offset.Value, note.AnchorText.Length, "");

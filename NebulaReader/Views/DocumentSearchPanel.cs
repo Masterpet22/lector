@@ -11,9 +11,23 @@ internal sealed class DocumentSearchPanel : ContentView
     private readonly Func<DocumentSearchHit, Task> _navigate;
     private readonly Func<int, string> _unitLabel;
     private readonly ObservableCollection<ResultItem> _items = [];
-    private readonly SearchBar _input = new() { Placeholder = "Buscar en el documento" };
-    private readonly Label _status = new() { Text = "Escribe un término para buscar.", TextColor = Colors.White,
-        FontSize = 12 };
+    private readonly SearchBar _input = new()
+    {
+        Placeholder = "Buscar en el documento",
+        PlaceholderColor = Color.FromArgb("#9C92B8"),
+        TextColor = Colors.White,
+        CancelButtonColor = Color.FromArgb("#D884FF"),
+        BackgroundColor = Color.FromArgb("#1C1830"),
+        HeightRequest = 42
+    };
+    private readonly Label _status = new()
+    {
+        Text = "Escribe un término para buscar.",
+        TextColor = Color.FromArgb("#C9BFE0"),
+        FontSize = 12,
+        Margin = new Thickness(4, 0)
+    };
+    private readonly Button _cancelButton;
     private readonly CollectionView _results;
     private readonly Grid _layout;
     private CancellationTokenSource? _searchCancellation;
@@ -26,26 +40,60 @@ internal sealed class DocumentSearchPanel : ContentView
         _navigate = navigate;
         _unitLabel = unitLabel;
         IsVisible = false;
-        BackgroundColor = Color.FromArgb("#211E2A");
+        Padding = new Thickness(6, 2);
+
+        SemanticProperties.SetDescription(_input, "Buscar texto en el documento");
         _input.TextChanged += (_, _) => StartSearch();
-        var cancel = new Button { Text = "Cancelar" };
-        cancel.Clicked += (_, _) => { CancelSearch(); _status.Text = "Búsqueda cancelada."; };
-        var close = new Button { Text = "Cerrar" };
+
+        _cancelButton = CreateIconButton("nebula_stop.png", "Cancelar búsqueda");
+        _cancelButton.IsVisible = false;
+        _cancelButton.Clicked += (_, _) =>
+        {
+            CancelSearch();
+            _cancelButton.IsVisible = false;
+            _status.Text = "Búsqueda cancelada.";
+        };
+        var close = CreateIconButton("nebula_close.png", "Cerrar búsqueda");
         close.Clicked += (_, _) => Hide();
-        var controls = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star),
-            new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto) },
-            ColumnSpacing = 4 };
-        controls.Add(_input, 0, 0); controls.Add(cancel, 1, 0); controls.Add(close, 2, 0);
+
+        var controls = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(GridLength.Star),
+                new ColumnDefinition(GridLength.Auto),
+                new ColumnDefinition(GridLength.Auto)
+            },
+            ColumnSpacing = 6
+        };
+        controls.Add(_input, 0, 0);
+        controls.Add(_cancelButton, 1, 0);
+        controls.Add(close, 2, 0);
+
         _results = new CollectionView
         {
-            ItemsSource = _items, SelectionMode = SelectionMode.Single,
+            ItemsSource = _items,
+            SelectionMode = SelectionMode.Single,
             ItemTemplate = new DataTemplate(() =>
             {
-                var label = new Label { TextColor = Colors.White, FontSize = 13,
-                    Padding = new Thickness(10, 7), LineBreakMode = LineBreakMode.TailTruncation,
-                    MaxLines = 2 };
+                var label = new Label
+                {
+                    TextColor = Colors.White,
+                    FontSize = 13,
+                    LineBreakMode = LineBreakMode.TailTruncation,
+                    MaxLines = 2
+                };
                 label.SetBinding(Label.TextProperty, nameof(ResultItem.Display));
-                return label;
+                return new Border
+                {
+                    BackgroundColor = Color.FromArgb("#1C1830"),
+                    Stroke = Color.FromArgb("#2A2346"),
+                    StrokeThickness = 1,
+                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
+                    Padding = new Thickness(10, 7),
+                    Margin = new Thickness(0, 2),
+                    Content = label
+                };
             })
         };
         _results.SelectionChanged += async (_, e) =>
@@ -55,16 +103,56 @@ internal sealed class DocumentSearchPanel : ContentView
             Hide();
             await _navigate(item.Hit);
         };
-        _layout = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto),
-            new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) },
-            Padding = new Thickness(6, 3), HeightRequest = 240 };
-        _layout.Add(controls, 0, 0); _layout.Add(_status, 0, 1); _layout.Add(_results, 0, 2);
-        Content = _layout;
+
+        _layout = new Grid
+        {
+            RowDefinitions =
+            {
+                new RowDefinition(GridLength.Auto),
+                new RowDefinition(GridLength.Auto),
+                new RowDefinition(GridLength.Star)
+            },
+            RowSpacing = 4,
+            Padding = new Thickness(10, 8),
+            HeightRequest = 220
+        };
+        _layout.Add(controls, 0, 0);
+        _layout.Add(_status, 0, 1);
+        _layout.Add(_results, 0, 2);
+
+        Content = new Border
+        {
+            BackgroundColor = Color.FromArgb("#F2120F1F"),
+            Stroke = Color.FromArgb("#3A2F5E"),
+            StrokeThickness = 1,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 16 },
+            Content = _layout
+        };
+    }
+
+    private static Button CreateIconButton(string image, string description)
+    {
+        var btn = new Button
+        {
+            ImageSource = image,
+            WidthRequest = 40,
+            HeightRequest = 40,
+            MinimumWidthRequest = 40,
+            MinimumHeightRequest = 40,
+            CornerRadius = 12,
+            Padding = 8,
+            BackgroundColor = Color.FromArgb("#211C35"),
+            BorderColor = Color.FromArgb("#3A2F5E"),
+            BorderWidth = 1
+        };
+        SemanticProperties.SetDescription(btn, description);
+        ToolTipProperties.SetText(btn, description);
+        return btn;
     }
 
     public void SetAvailableHeight(double pageHeight)
     {
-        if (pageHeight > 0) _layout.HeightRequest = Math.Clamp(pageHeight * .38, 100, 240);
+        if (pageHeight > 0) _layout.HeightRequest = Math.Clamp(pageHeight * .36, 110, 230);
     }
 
     public void Show()
@@ -77,6 +165,7 @@ internal sealed class DocumentSearchPanel : ContentView
     public void Hide()
     {
         CancelSearch();
+        _cancelButton.IsVisible = false;
         IsVisible = false;
         _input.Unfocus();
     }
@@ -99,6 +188,7 @@ internal sealed class DocumentSearchPanel : ContentView
         _items.Clear();
         var term = _input.Text?.Trim() ?? "";
         _status.Text = term.Length == 0 ? "Escribe un término para buscar." : "Buscando…";
+        _cancelButton.IsVisible = term.Length > 0;
         if (term.Length == 0) { _searchCancellation = null; cancellation.Dispose(); return; }
         var completed = false;
         try
@@ -128,7 +218,11 @@ internal sealed class DocumentSearchPanel : ContentView
         }
         finally
         {
-            if (ReferenceEquals(_searchCancellation, cancellation)) _searchCancellation = null;
+            if (ReferenceEquals(_searchCancellation, cancellation))
+            {
+                _searchCancellation = null;
+                _cancelButton.IsVisible = false;
+            }
             cancellation.Dispose();
         }
     }

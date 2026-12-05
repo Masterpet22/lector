@@ -292,6 +292,104 @@ public sealed class LibraryDatabase : ILibraryDatabase
             .ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<TextHighlight>> GetTextHighlightsAsync(string bookId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bookId);
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        return await conn.Table<TextHighlight>().Where(item => item.BookId == bookId)
+            .ToListAsync().ConfigureAwait(false);
+    }
+
+    public async Task SaveTextHighlightAsync(TextHighlight highlight, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(highlight);
+        ArgumentException.ThrowIfNullOrWhiteSpace(highlight.BookId);
+        if (string.IsNullOrWhiteSpace(highlight.Id) || string.IsNullOrWhiteSpace(highlight.Quote) ||
+            string.IsNullOrWhiteSpace(highlight.AnchorText) ||
+            highlight.TextOffset < 0 || highlight.Format is not (BookFormat.Epub or BookFormat.Pdf) ||
+            (highlight.Format == BookFormat.Epub && string.IsNullOrWhiteSpace(highlight.SpinePath)) ||
+            (highlight.Format == BookFormat.Pdf && highlight.PageNumber < 1) ||
+            !HighlightColors.IsValidPdfRectsJson(highlight.PdfRectsJson))
+            throw new ArgumentException("El resaltado o su anclaje es inválido.", nameof(highlight));
+        highlight.ColorKey = HighlightColors.Normalize(highlight.ColorKey);
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        var book = await GetBookByIdAsync(highlight.BookId, ct).ConfigureAwait(false);
+        if (book == null || book.Format != highlight.Format)
+            throw new InvalidOperationException("El documento ya no está en la biblioteca.");
+        var existing = await conn.Table<TextHighlight>().Where(item => item.Id == highlight.Id)
+            .FirstOrDefaultAsync().ConfigureAwait(false);
+        if (existing != null && existing.BookId != highlight.BookId)
+            throw new InvalidOperationException("El resaltado pertenece a otro documento.");
+        await conn.InsertOrReplaceAsync(highlight).ConfigureAwait(false);
+    }
+
+    public async Task DeleteTextHighlightAsync(string bookId, string highlightId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bookId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(highlightId);
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        await conn.ExecuteAsync("DELETE FROM TextHighlights WHERE Id = ? AND BookId = ?", highlightId, bookId)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<PdfPageDrawing>> GetPdfDrawingsAsync(string bookId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bookId);
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        return await conn.Table<PdfPageDrawing>()
+            .Where(item => item.BookId == bookId)
+            .OrderBy(item => item.PageNumber)
+            .ToListAsync().ConfigureAwait(false);
+    }
+
+    public async Task<PdfPageDrawing?> GetPdfPageDrawingAsync(string bookId, int pageNumber, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bookId);
+        if (pageNumber < 1) return null;
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        var id = PdfPageDrawing.CreateId(bookId, pageNumber);
+        return await conn.Table<PdfPageDrawing>().Where(item => item.Id == id)
+            .FirstOrDefaultAsync().ConfigureAwait(false);
+    }
+
+    public async Task SavePdfPageDrawingAsync(PdfPageDrawing drawing, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(drawing);
+        ArgumentException.ThrowIfNullOrWhiteSpace(drawing.BookId);
+        if (drawing.PageNumber < 1 || !double.IsFinite(drawing.PageWidth) || drawing.PageWidth <= 0 ||
+            !double.IsFinite(drawing.PageHeight) || drawing.PageHeight <= 0 ||
+            !PdfDrawingEngine.IsValidStrokesJson(drawing.StrokesJson, out var strokeCount))
+            throw new ArgumentException("El dibujo o sus coordenadas son inválidos.", nameof(drawing));
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        var book = await GetBookByIdAsync(drawing.BookId, ct).ConfigureAwait(false);
+        if (book == null || book.Format != BookFormat.Pdf)
+            throw new InvalidOperationException("El documento PDF ya no está en la biblioteca.");
+        drawing.Id = PdfPageDrawing.CreateId(drawing.BookId, drawing.PageNumber);
+        drawing.StrokeCount = strokeCount;
+        if (strokeCount == 0)
+        {
+            await conn.DeleteAsync<PdfPageDrawing>(drawing.Id).ConfigureAwait(false);
+            return;
+        }
+        await conn.InsertOrReplaceAsync(drawing).ConfigureAwait(false);
+    }
+
+    public async Task DeletePdfPageDrawingAsync(string bookId, int pageNumber, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bookId);
+        if (pageNumber < 1) return;
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        await conn.ExecuteAsync("DELETE FROM PdfPageDrawings WHERE Id = ? AND BookId = ?",
+            PdfPageDrawing.CreateId(bookId, pageNumber), bookId).ConfigureAwait(false);
+    }
+
     public async Task<BookReaderPreferences?> GetReaderPreferencesAsync(string bookId, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(bookId);
@@ -461,6 +559,68 @@ public sealed class LibraryDatabase : ILibraryDatabase
                     });
                 }
 
+                foreach (var hl in entry.TextHighlights)
+                {
+                    var existingHl = db.Find<TextHighlight>(hl.Id);
+                    if (existingHl != null)
+                    {
+                        if (existingHl.BookId == book.Id && hl.UpdatedAtUtc > existingHl.UpdatedAtUtc)
+                        {
+                            existingHl.ColorKey = HighlightColors.Normalize(hl.ColorKey);
+                            existingHl.PdfRectsJson = hl.PdfRectsJson;
+                            existingHl.PdfLeft = hl.PdfLeft;
+                            existingHl.PdfBottom = hl.PdfBottom;
+                            existingHl.PdfRight = hl.PdfRight;
+                            existingHl.PdfTop = hl.PdfTop;
+                            existingHl.UpdatedAtUtc = hl.UpdatedAtUtc;
+                            db.Update(existingHl);
+                        }
+                        continue;
+                    }
+                    db.Insert(new TextHighlight
+                    {
+                        Id = hl.Id, BookId = book.Id, Format = hl.Format,
+                        SpinePath = hl.SpinePath, PageNumber = hl.PageNumber,
+                        TextOffset = hl.TextOffset, Quote = hl.Quote,
+                        AnchorText = hl.AnchorText, Prefix = hl.Prefix, Suffix = hl.Suffix,
+                        ColorKey = HighlightColors.Normalize(hl.ColorKey),
+                        PdfRectsJson = hl.PdfRectsJson,
+                        PdfLeft = hl.PdfLeft, PdfBottom = hl.PdfBottom,
+                        PdfRight = hl.PdfRight, PdfTop = hl.PdfTop,
+                        CreatedAtUtc = hl.CreatedAtUtc, UpdatedAtUtc = hl.UpdatedAtUtc
+                    });
+                }
+
+                foreach (var drawing in entry.PdfDrawings)
+                {
+                    var drawingId = PdfPageDrawing.CreateId(book.Id, drawing.PageNumber);
+                    var existingDrawing = db.Find<PdfPageDrawing>(drawingId);
+                    if (existingDrawing != null)
+                    {
+                        if (drawing.UpdatedAtUtc > existingDrawing.UpdatedAtUtc)
+                        {
+                            existingDrawing.PageWidth = drawing.PageWidth;
+                            existingDrawing.PageHeight = drawing.PageHeight;
+                            existingDrawing.StrokeCount = drawing.StrokeCount;
+                            existingDrawing.StrokesJson = drawing.StrokesJson;
+                            existingDrawing.UpdatedAtUtc = drawing.UpdatedAtUtc;
+                            db.Update(existingDrawing);
+                        }
+                        continue;
+                    }
+                    db.Insert(new PdfPageDrawing
+                    {
+                        Id = drawingId,
+                        BookId = book.Id,
+                        PageNumber = drawing.PageNumber,
+                        PageWidth = drawing.PageWidth,
+                        PageHeight = drawing.PageHeight,
+                        StrokeCount = drawing.StrokeCount,
+                        StrokesJson = drawing.StrokesJson,
+                        UpdatedAtUtc = drawing.UpdatedAtUtc
+                    });
+                }
+
                 if (entry.Preferences != null && db.Find<BookReaderPreferences>(book.Id) == null)
                     db.Insert(new BookReaderPreferences
                     {
@@ -487,6 +647,8 @@ public sealed class LibraryDatabase : ILibraryDatabase
         await conn.ExecuteAsync("DELETE FROM BookBookmarks WHERE BookId = ?", bookId).ConfigureAwait(false);
         await conn.ExecuteAsync("DELETE FROM EpubBookmarks WHERE BookId = ?", bookId).ConfigureAwait(false);
         await conn.ExecuteAsync("DELETE FROM FragmentComments WHERE BookId = ?", bookId).ConfigureAwait(false);
+        await conn.ExecuteAsync("DELETE FROM TextHighlights WHERE BookId = ?", bookId).ConfigureAwait(false);
+        await conn.ExecuteAsync("DELETE FROM PdfPageDrawings WHERE BookId = ?", bookId).ConfigureAwait(false);
         await conn.DeleteAsync<BookReaderPreferences>(bookId).ConfigureAwait(false);
         await conn.DeleteAsync<BookItem>(bookId).ConfigureAwait(false);
     }
@@ -611,6 +773,8 @@ public sealed class LibraryDatabase : ILibraryDatabase
             await connection.CreateTableAsync<BookBookmark>().ConfigureAwait(false);
             await connection.CreateTableAsync<EpubBookmark>().ConfigureAwait(false);
             await connection.CreateTableAsync<FragmentComment>().ConfigureAwait(false);
+            await connection.CreateTableAsync<TextHighlight>().ConfigureAwait(false);
+            await connection.CreateTableAsync<PdfPageDrawing>().ConfigureAwait(false);
             await connection.CreateTableAsync<BookReaderPreferences>().ConfigureAwait(false);
             // SQLite-net does not add fields to an existing table when its model grows.
             var preferenceColumns = await connection.GetTableInfoAsync("BookReaderPreferences").ConfigureAwait(false);

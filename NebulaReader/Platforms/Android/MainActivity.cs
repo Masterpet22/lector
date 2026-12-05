@@ -2,6 +2,7 @@ using Android.App;
 using Android.Content;
 using Android.Content.PM;
 using AndroidX.Activity;
+using AndroidX.AppCompat.App;
 using NebulaReader.Services;
 
 namespace NebulaReader;
@@ -53,9 +54,11 @@ public class MainActivity : MauiAppCompatActivity
 
     protected override void OnCreate(Android.OS.Bundle? savedInstanceState)
     {
+        AppCompatDelegate.DefaultNightMode = AppCompatDelegate.ModeNightYes;
         var background = Android.Graphics.Color.Rgb(8, 7, 14);
         EdgeToEdge.Enable(this, SystemBarStyle.Dark(background.ToArgb()), SystemBarStyle.Dark(background.ToArgb()));
         base.OnCreate(savedInstanceState);
+        Delegate?.SetLocalNightMode(AppCompatDelegate.ModeNightYes);
         Window?.DecorView?.SetBackgroundColor(background);
         if (Window != null) AndroidSafeArea.Attach(Window);
         if (savedInstanceState == null) ExternalDocumentIntent.Handle(Intent);
@@ -76,8 +79,54 @@ public class MainActivity : MauiAppCompatActivity
         FilePickerService.TryCompleteBackupSaveResult(requestCode, resultCode, data);
     }
 
+    public override void OnActionModeStarted(Android.Views.ActionMode? mode)
+    {
+        base.OnActionModeStarted(mode);
+        if (mode != null && Views.TextWebInteraction.ShouldSuppressNativeActionMode(CurrentFocus))
+        {
+            mode.Menu?.Clear();
+            mode.Title = null;
+            mode.Subtitle = null;
+            if (OperatingSystem.IsAndroidVersionAtLeast(23))
+                mode.InvalidateContentRect();
+        }
+    }
+
     public override bool DispatchKeyEvent(Android.Views.KeyEvent? e)
     {
+        if (e is { Action: Android.Views.KeyEventActions.Down })
+        {
+            if (e.KeyCode == Android.Views.Keycode.Escape && Views.NebulaDialog.TryDismissActive())
+                return true;
+            if (Views.NebulaDialog.HasActive)
+                return base.DispatchKeyEvent(e);
+
+            var activeReader = Views.ReaderPage.ActiveInstance ??
+                Microsoft.Maui.Controls.Shell.Current?.CurrentPage as Views.ReaderPage;
+            if (activeReader != null)
+            {
+                if (e.IsCtrlPressed && e.KeyCode == Android.Views.Keycode.C &&
+                    activeReader.TryHandlePdfSelectionKey(Views.PdfSelectionKeyAction.Copy, false))
+                    return true;
+                if (e.IsCtrlPressed && e.KeyCode == Android.Views.Keycode.F &&
+                    activeReader.TryHandlePdfSelectionKey(Views.PdfSelectionKeyAction.Search, false))
+                    return true;
+                if (e.KeyCode == Android.Views.Keycode.Escape &&
+                    activeReader.TryHandlePdfSelectionKey(Views.PdfSelectionKeyAction.Clear, false))
+                    return true;
+                var arrow = e.KeyCode switch
+                {
+                    Android.Views.Keycode.DpadLeft => Views.PdfSelectionKeyAction.Left,
+                    Android.Views.Keycode.DpadRight => Views.PdfSelectionKeyAction.Right,
+                    Android.Views.Keycode.DpadUp when e.IsShiftPressed => Views.PdfSelectionKeyAction.Up,
+                    Android.Views.Keycode.DpadDown when e.IsShiftPressed => Views.PdfSelectionKeyAction.Down,
+                    _ => (Views.PdfSelectionKeyAction?)null
+                };
+                if (arrow is { } action && activeReader.TryHandlePdfSelectionKey(action, e.IsShiftPressed))
+                    return true;
+            }
+        }
+
         if (e is { KeyCode: Android.Views.Keycode.VolumeUp or Android.Views.Keycode.VolumeDown })
         {
             var readerPage = Views.ReaderPage.ActiveInstance ?? Microsoft.Maui.Controls.Shell.Current?.CurrentPage as Views.ReaderPage;

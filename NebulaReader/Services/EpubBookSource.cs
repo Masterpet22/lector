@@ -230,7 +230,12 @@ public sealed class EpubBookSource : IBookSource
                     attribute.Value = ToDataUri(chapter.Path, attribute.Value, ref embedded);
                     if (attribute.Value.Length == 0) attribute.Remove();
                 }
-                else if (attr == "href" && name == "a" && !attribute.Value.StartsWith('#')) attribute.Remove();
+                else if (attr == "href" && name == "a")
+                {
+                    var sanitized = SanitizeAnchorHref(chapter.Path, attribute.Value);
+                    if (sanitized != null) attribute.Value = sanitized;
+                    else attribute.Remove();
+                }
                 else if (attr == "href" && name != "a") attribute.Remove();
             }
         }
@@ -377,6 +382,34 @@ public sealed class EpubBookSource : IBookSource
             else parts.Add(segment);
         }
         return string.Join('/', parts);
+    }
+
+    private string? SanitizeAnchorHref(string currentChapterPath, string? rawHref)
+    {
+        if (string.IsNullOrWhiteSpace(rawHref)) return null;
+        var href = rawHref.Trim();
+        if (href.StartsWith('#')) return href;
+
+        if (DocumentLinkHelper.TryNormalizeWebUrl(href, out var webUrl))
+            return webUrl;
+
+        // Bloquea esquemas peligrosos o absolutos no web (javascript:, file:, data:, etc.)
+        if (Uri.TryCreate(href, UriKind.Absolute, out _) || href.StartsWith("//", StringComparison.Ordinal))
+            return null;
+
+        try
+        {
+            var parts = href.Split('#', 2);
+            var targetPath = ResolvePath(currentChapterPath, parts[0]);
+            var fragment = parts.Length == 2 && parts[1].Length > 0 ? Uri.UnescapeDataString(parts[1]) : null;
+            for (var i = 0; i < Chapters.Count; i++)
+            {
+                if (string.Equals(Chapters[i].Path, targetPath, StringComparison.OrdinalIgnoreCase))
+                    return DocumentLinkHelper.BuildEpubChapterHref(i, fragment);
+            }
+        }
+        catch (InvalidDataException) { }
+        return null;
     }
 
     private static string ResolvePath(string basePath, string href)

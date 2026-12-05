@@ -12,14 +12,110 @@
         <!-- Contenedor del lienzo SkiaSharp (SKGLView en Android / SKCanvasView en Windows) -->
         <ContentView x:Name="CanvasHost" />
 
+        <!-- Capa XAML de selección y resaltados PDF en Windows (evita fallos de refresco de WriteableBitmap/ImageBrush en WinUI 3) -->
+        <AbsoluteLayout x:Name="PdfOverlayHost"
+                        IsVisible="False"
+                        ZIndex="5"
+                        InputTransparent="True"
+                        CascadeInputTransparent="True"
+                        IsClippedToBounds="True" />
+
+        <!-- Capa vectorial de trazos de dibujo PDF en Windows -->
+        <Grid x:Name="PdfDrawingHost"
+              IsVisible="False"
+              ZIndex="6"
+              InputTransparent="True"
+              CascadeInputTransparent="True"
+              IsClippedToBounds="True" />
+
+        <!-- Barra flotante del modo Lápiz PDF -->
+        <Border x:Name="PdfDrawingToolbar"
+                IsVisible="False"
+                ZIndex="19"
+                HorizontalOptions="Center"
+                VerticalOptions="End"
+                Margin="10,0,10,12"
+                Padding="10,8"
+                BackgroundColor="{StaticResource HudOverlay}"
+                Stroke="{StaticResource NeonPurpleBright}"
+                StrokeThickness="1.2"
+                StrokeShape="RoundRectangle 16">
+            <VerticalStackLayout Spacing="6">
+                <Grid x:Name="PdfDrawingTopGrid" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <ScrollView Orientation="Horizontal">
+                        <HorizontalStackLayout x:Name="PdfDrawingHeaderRow" Spacing="6" VerticalOptions="Center" />
+                    </ScrollView>
+                    <ContentView x:Name="PdfDrawingExitHost" Grid.Column="1" VerticalOptions="Center" />
+                </Grid>
+                <ScrollView Orientation="Horizontal">
+                    <HorizontalStackLayout x:Name="PdfDrawingStyleRow" Spacing="6" VerticalOptions="Center" />
+                </ScrollView>
+            </VerticalStackLayout>
+        </Border>
+
         <Grid x:Name="PdfSearchHost" IsVisible="False" ZIndex="20" VerticalOptions="Start" Margin="8,72,8,0" />
         <Grid x:Name="PdfNotesHost" IsVisible="False" ZIndex="20" Margin="16,76,16,92" />
-        <Border x:Name="PdfTextToolbar" IsVisible="False" ZIndex="10" VerticalOptions="End" HeightRequest="56"
-                Margin="12,0,12,145" Padding="8,5" BackgroundColor="{StaticResource HudOverlay}"
-                Stroke="{StaticResource SubtleBorder}" StrokeShape="RoundRectangle 14">
-            <ScrollView Orientation="Horizontal">
-                <HorizontalStackLayout x:Name="PdfTextButtons" Spacing="5" />
-            </ScrollView>
+
+        <!-- Menú contextual compacto junto a la selección de texto PDF -->
+        <Border x:Name="PdfSelectionMenu"
+                IsVisible="False"
+                ZIndex="18"
+                HorizontalOptions="Start"
+                VerticalOptions="Start"
+                Padding="6,4"
+                BackgroundColor="{StaticResource HudOverlay}"
+                Stroke="{StaticResource SubtleBorder}"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 14">
+            <VerticalStackLayout Spacing="4">
+                <ScrollView Orientation="Horizontal">
+                    <HorizontalStackLayout x:Name="PdfSelectionButtons" Spacing="4" HorizontalOptions="Center" />
+                </ScrollView>
+                <HorizontalStackLayout x:Name="PdfHighlightPaletteRow" IsVisible="False" Spacing="6" Padding="2,2" HorizontalOptions="Center" />
+            </VerticalStackLayout>
+        </Border>
+
+        <!-- Acceso rápido contextual para OCR cuando la página actual lo necesita o está en progreso -->
+        <Border x:Name="PdfOcrBanner"
+                IsVisible="False"
+                ZIndex="12"
+                HorizontalOptions="Center"
+                VerticalOptions="End"
+                Margin="12,0,12,176"
+                Padding="10,6"
+                BackgroundColor="{StaticResource HudOverlay}"
+                Stroke="{StaticResource SubtleBorder}"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 14">
+            <HorizontalStackLayout Spacing="8" VerticalOptions="Center">
+                <Label x:Name="PdfOcrStatusLabel"
+                       TextColor="{StaticResource TextPrimary}"
+                       FontSize="12"
+                       VerticalTextAlignment="Center"
+                       MaxLines="2"
+                       IsVisible="False" />
+                <Button x:Name="PdfOcrQuickRecognizeButton"
+                        Text="Reconocer texto"
+                        ImageSource="nebula_ocr.png"
+                        ContentLayout="Left,6"
+                        FontSize="12"
+                        Padding="10,4"
+                        HeightRequest="38"
+                        MinimumWidthRequest="44"
+                        Style="{StaticResource HudButton}"
+                        Clicked="OnPdfRecognizePageClicked" />
+                <Button x:Name="PdfOcrQuickCancelButton"
+                        Text="Cancelar OCR"
+                        ImageSource="nebula_stop.png"
+                        ContentLayout="Left,6"
+                        FontSize="12"
+                        Padding="10,4"
+                        HeightRequest="38"
+                        MinimumWidthRequest="44"
+                        Style="{StaticResource HudButton}"
+                        IsVisible="False"
+                        Clicked="OnPdfCancelOcrClicked" />
+            </HorizontalStackLayout>
         </Border>
 
         <ActivityIndicator IsRunning="{Binding IsBusy}"
@@ -43,7 +139,7 @@
                   ColumnSpacing="8"
                   RowSpacing="6"
                   RowDefinitions="Auto"
-                  ColumnDefinitions="Auto,*,Auto,Auto">
+                  ColumnDefinitions="Auto,*,Auto,Auto,Auto">
                 <Button Grid.Column="0"
                         ImageSource="nebula_back.png"
                         Style="{StaticResource NebulaIconButton}"
@@ -61,12 +157,18 @@
                        VerticalTextAlignment="Center"
                        HorizontalTextAlignment="Center" />
 
-                <Button x:Name="GoToPageButton" Grid.Column="2"
+                <Button x:Name="PdfSearchHudButton" Grid.Column="2"
+                        ImageSource="nebula_search.png"
+                        SemanticProperties.Description="Buscar en el documento"
+                        Style="{StaticResource NebulaIconButton}"
+                        IsVisible="{Binding IsPdfBook}"
+                        Clicked="OnPdfSearchClicked" />
+                <Button x:Name="GoToPageButton" Grid.Column="3"
                         ImageSource="nebula_go_page.png"
                         SemanticProperties.Description="Ir a página: marcadores y miniaturas"
                         Style="{StaticResource NebulaIconButton}"
                         Command="{Binding ShowBookmarksCommand}" />
-                <Button x:Name="ReadingOptionsButton" Grid.Column="3"
+                <Button x:Name="ReadingOptionsButton" Grid.Column="4"
                         ImageSource="nebula_reading_options.png"
                         SemanticProperties.Description="Opciones de lectura"
                         Style="{StaticResource NebulaIconButton}"
@@ -130,6 +232,25 @@
                             SemanticProperties.Description="{Binding BookmarkButtonLabel}"
                             Style="{StaticResource NebulaIconButton}"
                             Command="{Binding ToggleCurrentPageBookmarkCommand}" />
+                    <Button x:Name="PdfNotesHudButton"
+                            ImageSource="nebula_notes.png"
+                            SemanticProperties.Description="Abrir notas y marcadores"
+                            Style="{StaticResource NebulaIconButton}"
+                            IsVisible="{Binding IsPdfBook}"
+                            Clicked="OnPdfNotesClicked" />
+                    <Button x:Name="PdfDrawHudButton"
+                            Text="Lápiz"
+                            ImageSource="nebula_pencil.png"
+                            ContentLayout="Left,6"
+                            FontSize="12"
+                            Padding="10,4"
+                            HeightRequest="42"
+                            MinimumHeightRequest="42"
+                            Style="{StaticResource HudButton}"
+                            SemanticProperties.Description="Activar modo Lápiz para dibujar en la página"
+                            ToolTipProperties.Text="Activar modo Lápiz"
+                            IsVisible="{Binding IsPdfBook}"
+                            Clicked="OnPdfDrawingModeClicked" />
                     <Button ImageSource="nebula_lock.png"
                             SemanticProperties.Description="Bloquear lectura y ocultar controles"
                             Style="{StaticResource NebulaIconButton}"
@@ -138,7 +259,17 @@
             </VerticalStackLayout>
         </Border>
 
+        <ContentView x:Name="ReadingOptionsBackdrop"
+                     ZIndex="15"
+                     IsVisible="{Binding IsReadingOptionsVisible}"
+                     BackgroundColor="#6608070E">
+            <ContentView.GestureRecognizers>
+                <TapGestureRecognizer Command="{Binding CloseReadingOptionsCommand}" />
+            </ContentView.GestureRecognizers>
+        </ContentView>
+
         <Border x:Name="ReadingOptionsPanel"
+                ZIndex="16"
                 IsVisible="{Binding IsReadingOptionsVisible}"
                 HorizontalOptions="End" VerticalOptions="Fill"
                 WidthRequest="340" Margin="0,8,8,8" Padding="16,16,4,16"
@@ -177,8 +308,24 @@
                             Command="{Binding CycleVisualFilterCommand}" />
                     <Button Text="Texto adaptable" Style="{StaticResource HudButton}"
                             IsVisible="{Binding IsPdfBook}" Clicked="OnAdaptivePdfClicked" />
-                    <Button Text="Buscar y seleccionar texto" Style="{StaticResource HudButton}"
-                            IsVisible="{Binding IsPdfBook}" Clicked="OnPdfTextToolsClicked" />
+                    <Button Text="Buscar en el documento" ImageSource="nebula_search.png"
+                            ContentLayout="Left,8" Style="{StaticResource HudButton}"
+                            IsVisible="{Binding IsPdfBook}" Clicked="OnPdfSearchClicked" />
+                    <Button Text="Notas y marcadores" ImageSource="nebula_notes.png"
+                            ContentLayout="Left,8" Style="{StaticResource HudButton}"
+                            IsVisible="{Binding IsPdfBook}" Clicked="OnPdfNotesClicked" />
+                    <Button Text="Dibujar (Modo Lápiz)" ImageSource="nebula_pencil.png"
+                            ContentLayout="Left,8" Style="{StaticResource HudButton}"
+                            IsVisible="{Binding IsPdfBook}" Clicked="OnPdfDrawingModeClicked" />
+                    <Button x:Name="PdfRecognizePageOptionButton" Text="Reconocer texto de la página"
+                            ImageSource="nebula_ocr.png" ContentLayout="Left,8" Style="{StaticResource HudButton}"
+                            IsVisible="{Binding IsPdfBook}" Clicked="OnPdfRecognizePageClicked" />
+                    <Button x:Name="PdfRecognizeDocumentOptionButton" Text="OCR del documento"
+                            ImageSource="nebula_ocr.png" ContentLayout="Left,8" Style="{StaticResource HudButton}"
+                            IsVisible="{Binding IsPdfBook}" Clicked="OnPdfRecognizeDocumentClicked" />
+                    <Button x:Name="PdfCancelOcrOptionButton" Text="Cancelar OCR"
+                            ImageSource="nebula_stop.png" ContentLayout="Left,8" Style="{StaticResource HudButton}"
+                            IsVisible="False" Clicked="OnPdfCancelOcrClicked" />
                     <Button Text="{Binding RotationLockLabel}" Style="{StaticResource HudButton}"
                             Command="{Binding ToggleRotationLockCommand}" />
                     <Button Text="Restablecer ajustes de este libro" ImageSource="nebula_reset_book.png"
@@ -189,7 +336,7 @@
             </ScrollView>
         </Border>
 
-        <Grid x:Name="BookmarksPanel" IsVisible="{Binding IsNavigationOverlayVisible}"
+        <Grid x:Name="BookmarksPanel" ZIndex="16" IsVisible="{Binding IsNavigationOverlayVisible}"
               BackgroundColor="{StaticResource BgCanvas}"
                RowDefinitions="Auto,Auto,*"
               Padding="14,12">
