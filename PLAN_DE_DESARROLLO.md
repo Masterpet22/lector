@@ -1,16 +1,22 @@
 # Plan de desarrollo · lectura PDF y EPUB
 
-**Estado general:** fases 1 a 6 pendientes. Orden recomendado: fidelidad de imágenes → selección directa → resaltado → dibujo → interfaz y tipografía → diálogos. Mantener lectura local sin conexión y conservar intactos los documentos originales.
+**Estado general:** fase 1 completada; fases 2 a 6 pendientes. Orden recomendado: fidelidad de imágenes → selección directa → resaltado → dibujo → interfaz y tipografía → diálogos. Mantener lectura local sin conexión y conservar intactos los documentos originales.
 
 ## Fase 1 · Orden de imágenes pequeñas en PDF adaptable
 
-**Estado:** pendiente.
+**Estado:** completada.
 
 - Reproducir con la página 181 de «El Señor de los Anillos» mostrada en las capturas: registrar coordenadas, tamaño, matriz de transformación y orden de los tres símbolos pequeños, del texto vecino y de sus posiciones en la página original. Añadir una muestra de regresión que conserve estos casos sin depender del libro completo.
 - Distinguir ilustraciones de bloque de imágenes pequeñas integradas en una línea, como símbolos o marcas. Insertar estas últimas junto al fragmento y la línea correspondientes, según su posición y línea base; respetar columnas y el orden real de lectura cuando varias imágenes comparten altura.
 - Revisar la extracción y `PdfAdaptiveHtmlBuilder.FindInsertionIndex` para que la asociación no dependa solo de la distancia al bloque ni de ordenar por altura. Conservar transparencia, proporción y límites de memoria; no descartar automáticamente una imagen pequeña por su tamaño.
 
 **Criterio de aceptación.** Los tres símbolos aparecen en el mismo orden y junto al mismo pasaje que en la página original, en Windows y Android. Otras páginas con imágenes en línea, ilustraciones grandes, columnas o solo imágenes conservan su orden, sin duplicados ni texto oculto.
+
+**Registro de validación (Fase 1).**
+- **Reproducción (pág. 181, `595.28 × 841.89 pt`):** CTM base `0.719877 0 0 -0.720179 50 841.8898 cm` + `1 0 0 1 -4816 0 cm` y tres invocaciones `/Image0 Do` (`17×15 px` JPEG, `12.24 × 11.52 pt`): `IMG[0]` (`17 0 0 -16 5401 88 cm`, caja `471.13, 778.51, 483.37, 790.04`) tras `¡No viajes de noche!`; `IMG[1]` (`17 0 0 -16 5306 140 cm`, caja `402.74, 741.06, 414.98, 752.59`) tras `...es Aragorn.`; `IMG[2]` (`17 0 0 -16 5467 480 cm`, caja `518.64, 496.20, 530.88, 507.73`) tras `¡Adiós!`. También se corrigieron fragmentos en una misma línea base (caso pág. 32 con dos runas en medio de la línea) y la transparencia de máscaras suaves (`SKAlphaType.Unpremul`, casos págs. 3 y 58).
+- **Muestra y pruebas:** se añadió `NebulaReader.Tests/Fixtures/inline_symbols_regression.pdf` (generado por `generate_inline_symbols_pdf.py`) y 6 pruebas nuevas en `PdfTextExtractorTests.cs` (incluido reescalado acotado de mapas/ilustraciones de alta resolución como la pág. 7, `3046×4096` / `4.4 MB` → `1523×2048` / `1.1 MB` JPEG conservando proporción). `dotnet test NebulaReader.Tests/NebulaReader.Tests.csproj` superó **199/199** pruebas; además se validaron 15 páginas representativas del libro real sin pérdida ni duplicación de imágenes ni deriva de texto, junto con vista previa HTML de las págs. 7, 181, 32 y 58 (modo nocturno).
+- **Compilación y plataformas:** Windows (`net10.0-windows10.0.19041.0`, `0` advertencias / `0` errores, compilado con `--artifacts-path` para no interferir con la instancia abierta) y Android Release R8 (`app.nebulareader.pruebas`, `versionCode=1063`, `android-arm64`), instalado con `adb install -r` coexistiendo con `app.nebulareader.mobile`.
+- **Limitaciones observadas:** se conserva un techo de seguridad de `64 M` muestras / `32 MB` brutos para evitar agotamiento de memoria ante PDFs corruptos o extremos; las ilustraciones legítimas de alta resolución por encima de `8 M` muestras o `3 MB` se reescalan de forma proporcional en lugar de omitirse.
 
 ## Fase 2 · Selección directa y acciones según contexto
 

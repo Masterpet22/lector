@@ -227,4 +227,218 @@ public sealed class PdfTextExtractorTests
         Assert.Contains("Page 120", string.Join(' ', extractor.ExtractPage(120, includeImages: false)
             .Text.Select(item => item.Text)));
     }
+
+    [Fact]
+    public void KeepsThreeSmallInlineSymbolsInExactReadingOrderAndPassages()
+    {
+        using var stream = typeof(PdfTextExtractorTests).Assembly.GetManifestResourceStream(
+            "NebulaReader.Tests.Fixtures.inline_symbols_regression.pdf");
+        Assert.NotNull(stream);
+        using var extractor = PdfTextExtractor.Open(stream);
+        Assert.Equal(3, extractor.PageCount);
+
+        var page = extractor.ExtractPage(1);
+        Assert.Equal(3, page.Images.Count);
+        Assert.All(page.Images, img =>
+        {
+            Assert.True(img.Right - img.Left is > 10 and < 15);
+            Assert.True(img.Top - img.Bottom is > 9 and < 14);
+        });
+
+        var html = PdfAdaptiveHtmlBuilder.Build(page, new BookReaderPreferences());
+        var sym1 = Convert.ToBase64String(page.Images[0].Data);
+        var sym2 = Convert.ToBase64String(page.Images[1].Data);
+        var sym3 = Convert.ToBase64String(page.Images[2].Data);
+
+        var nightEnd = html.IndexOf("Do not travel by night!", StringComparison.Ordinal);
+        var img1Pos = html.IndexOf(sym1, StringComparison.Ordinal);
+        var ppsPos = html.IndexOf("PPS. Make sure", StringComparison.Ordinal);
+        var knownPos = html.IndexOf("Strider the faithful.", StringComparison.Ordinal);
+        var img2Pos = html.IndexOf(sym2, StringComparison.Ordinal);
+        var versePos = html.IndexOf("All that is gold", StringComparison.Ordinal);
+        var pppsPos = html.IndexOf("PPPS. I hope", StringComparison.Ordinal);
+        var farewellPos = html.IndexOf("Farewell!", StringComparison.Ordinal);
+        var img3Pos = html.IndexOf(sym3, StringComparison.Ordinal);
+        var narrativePos = html.IndexOf("The traveler read", StringComparison.Ordinal);
+
+        Assert.True(nightEnd > 0 && img1Pos > nightEnd, html);
+        Assert.True(img1Pos < ppsPos, html);
+        Assert.True(knownPos > ppsPos && img2Pos > knownPos, html);
+        Assert.True(img2Pos < versePos, html);
+        Assert.True(farewellPos > pppsPos && img3Pos > farewellPos, html);
+        Assert.True(img3Pos < narrativePos, html);
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(html, "<img ").Count);
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(html, "class='pdf-inline-img'").Count);
+
+        // Verify visible text content is preserved without hidden or duplicated characters.
+        var body = html[(html.IndexOf("<body>", StringComparison.Ordinal) + 6)..html.IndexOf("</body>", StringComparison.Ordinal)];
+        var stripped = System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Replace(body, "<[^>]+>", ""));
+        Assert.Equal(string.Concat(page.Text.Select(block => block.Text)), stripped);
+    }
+
+    [Fact]
+    public void OrdersMultipleInlineSymbolsOnSameLineLeftToRightDespiteHeightDifferences()
+    {
+        using var stream = typeof(PdfTextExtractorTests).Assembly.GetManifestResourceStream(
+            "NebulaReader.Tests.Fixtures.inline_symbols_regression.pdf");
+        Assert.NotNull(stream);
+        using var extractor = PdfTextExtractor.Open(stream);
+
+        var page = extractor.ExtractPage(2);
+        Assert.Equal(2, page.Images.Count);
+        var leftSym = page.Images.OrderBy(i => i.Left).First();
+        var rightSym = page.Images.OrderBy(i => i.Left).Last();
+        Assert.True(rightSym.Top > leftSym.Top);
+
+        var html = PdfAdaptiveHtmlBuilder.Build(page, new BookReaderPreferences());
+        var largeG = html.IndexOf("large G", StringComparison.Ordinal);
+        var leftPos = html.IndexOf(Convert.ToBase64String(leftSym.Data), StringComparison.Ordinal);
+        var elvenRune = html.IndexOf("elven rune,", StringComparison.Ordinal);
+        var rightPos = html.IndexOf(Convert.ToBase64String(rightSym.Data), StringComparison.Ordinal);
+        var nextLine = html.IndexOf("That was the wizard", StringComparison.Ordinal);
+
+        Assert.True(largeG > 0 && leftPos > largeG, html);
+        Assert.True(leftPos < elvenRune, html);
+        Assert.True(elvenRune < rightPos, html);
+        Assert.True(rightPos < nextLine, html);
+        Assert.Contains("'>.", html[rightPos..nextLine]);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(html, "class='pdf-inline-img'").Count);
+    }
+
+    [Fact]
+    public void PreservesSoftMaskTransparencyAndOrdersSameHeightStandaloneSymbolsLeftToRight()
+    {
+        using var stream = typeof(PdfTextExtractorTests).Assembly.GetManifestResourceStream(
+            "NebulaReader.Tests.Fixtures.inline_symbols_regression.pdf");
+        Assert.NotNull(stream);
+        using var extractor = PdfTextExtractor.Open(stream);
+
+        var page = extractor.ExtractPage(3);
+        Assert.Equal(4, page.Images.Count);
+
+        var emblem = page.Images.OrderByDescending(img => img.Right - img.Left).First();
+        Assert.Equal("image/png", emblem.MimeType);
+        using (var bmp = SKBitmap.Decode(emblem.Data))
+        {
+            Assert.NotNull(bmp);
+            Assert.Equal(0, bmp.GetPixel(0, 0).Alpha);
+            Assert.Equal(255, bmp.GetPixel(bmp.Width / 2, bmp.Height / 2).Alpha);
+        }
+
+        var rowSymbols = page.Images.Where(img => !ReferenceEquals(img, emblem))
+            .OrderBy(img => img.Left).ToArray();
+        Assert.Equal(3, rowSymbols.Length);
+        Assert.True(rowSymbols[1].Top > rowSymbols[0].Top);
+        Assert.True(rowSymbols[1].Top > rowSymbols[2].Top);
+
+        var html = PdfAdaptiveHtmlBuilder.Build(page, new BookReaderPreferences());
+        var above = html.IndexOf("opening paragraph", StringComparison.Ordinal);
+        var emblemPos = html.IndexOf(Convert.ToBase64String(emblem.Data), StringComparison.Ordinal);
+        var middle = html.IndexOf("middle paragraph", StringComparison.Ordinal);
+        var s0 = html.IndexOf(Convert.ToBase64String(rowSymbols[0].Data), StringComparison.Ordinal);
+        var s1 = html.IndexOf(Convert.ToBase64String(rowSymbols[1].Data), StringComparison.Ordinal);
+        var s2 = html.IndexOf(Convert.ToBase64String(rowSymbols[2].Data), StringComparison.Ordinal);
+        var below = html.IndexOf("closing paragraph", StringComparison.Ordinal);
+
+        Assert.True(above < emblemPos && emblemPos < middle, html);
+        Assert.True(middle < s0 && s0 < s1 && s1 < s2 && s2 < below, html);
+        Assert.Contains("class='pdf-image-row'", html);
+        Assert.DoesNotContain("class='pdf-inline-img'", html);
+    }
+
+    [Fact]
+    public void DoesNotCrossColumnsOrSkipNarrowBlocksWhenPlacingImages()
+    {
+        var blocks = new PdfTextElement[]
+        {
+            new("FULL HEADER", 30, 760, 550, 785),
+            new("LEFT TOP", 30, 670, 250, 682),
+            new("LEFT MIDDLE", 30, 500, 250, 512),
+            new("LEFT BOTTOM", 30, 300, 250, 312),
+            new("RIGHT TOP", 330, 670, 550, 682),
+            new("RIGHT BOTTOM", 330, 300, 550, 312)
+        };
+        var leftInline = new PdfImageElement([1], 254, 670, 266, 682);
+        var rightOpening = new PdfImageElement([2], 340, 705, 540, 745);
+        // Same Y as LEFT MIDDLE (500..512), but sits inside the right column where there is no text line.
+        var rightStandaloneSmall = new PdfImageElement([3], 340, 500, 354, 512);
+        var page = new PdfTextPage(1, 600, 800, blocks, [rightStandaloneSmall, rightOpening, leftInline]);
+
+        var html = PdfAdaptiveHtmlBuilder.Build(page, new BookReaderPreferences());
+        var leftTop = html.IndexOf("LEFT TOP", StringComparison.Ordinal);
+        var leftImg = html.IndexOf("AQ==", StringComparison.Ordinal);
+        var leftBottom = html.IndexOf("LEFT BOTTOM", StringComparison.Ordinal);
+        var rightOpenImg = html.IndexOf("Ag==", StringComparison.Ordinal);
+        var rightTop = html.IndexOf("RIGHT TOP", StringComparison.Ordinal);
+        var rightSmallImg = html.IndexOf("Aw==", StringComparison.Ordinal);
+        var rightBottom = html.IndexOf("RIGHT BOTTOM", StringComparison.Ordinal);
+
+        Assert.True(leftTop < leftImg && leftImg < leftBottom, html);
+        Assert.True(leftBottom < rightOpenImg && rightOpenImg < rightTop, html);
+        Assert.True(rightTop < rightSmallImg && rightSmallImg < rightBottom, html);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(html, "class='pdf-inline-img'"));
+
+        // Single column with narrow block (e.g. verse) followed by right-shifted block image.
+        var singleColumn = new PdfTextElement[]
+        {
+            new("OPENING PARAGRAPH", 50, 720, 540, 760),
+            new("SHORT VERSE", 80, 650, 240, 690),
+            new("CLOSING PARAGRAPH", 50, 500, 540, 560)
+        };
+        var shiftedBlockImage = new PdfImageElement([4], 320, 580, 480, 635);
+        Assert.Equal(1, PdfAdaptiveHtmlBuilder.FindInsertionIndex(singleColumn, shiftedBlockImage));
+    }
+
+    [Fact]
+    public void KeepsMultiLineSideIllustrationAsBlockWithoutMarkingInline()
+    {
+        var blocks = new PdfTextElement[]
+        {
+            new("Line one of a multi-line paragraph\nLine two beside the figure\nLine three of the paragraph",
+                40, 580, 320, 640),
+            new("Following paragraph below", 40, 500, 520, 520)
+        };
+        var sideFigure = new PdfImageElement([9], 340, 585, 440, 635);
+        var page = new PdfTextPage(1, 600, 800, blocks, [sideFigure]);
+
+        var html = PdfAdaptiveHtmlBuilder.Build(page, new BookReaderPreferences());
+        Assert.DoesNotContain("class='pdf-inline-img'", html);
+        Assert.True(html.IndexOf("Line three of the paragraph", StringComparison.Ordinal) <
+            html.IndexOf("CQ==", StringComparison.Ordinal), html);
+        Assert.True(html.IndexOf("CQ==", StringComparison.Ordinal) <
+            html.IndexOf("Following paragraph below", StringComparison.Ordinal), html);
+    }
+
+    [Fact]
+    public void DownscalesHighResolutionIllustrationsInsteadOfOmittingThem()
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var page = builder.AddPage(595.28, 841.89);
+        // 3046x4096 (~12.5M samples, exceeding the 8M direct sample threshold like full-page maps).
+        using var bitmap = new SKBitmap(3046, 4096);
+        bitmap.Erase(new SKColor(30, 120, 210));
+        using var jpeg = bitmap.Encode(SKEncodedImageFormat.Jpeg, 85);
+        page.AddJpeg(jpeg.ToArray(), new PdfRectangle(50, 44.7, 545.3, 792.2));
+        page.AddText("Map caption - Page 7", 12, new PdfPoint(200, 15.12), font);
+        using var extractor = PdfTextExtractor.Open(new MemoryStream(builder.Build()));
+
+        var result = extractor.ExtractPage(1);
+        var map = Assert.Single(result.Images);
+        Assert.Equal("image/jpeg", map.MimeType);
+        Assert.True(map.Data.Length <= 3_000_000);
+        using var decoded = SKBitmap.Decode(map.Data);
+        Assert.NotNull(decoded);
+        Assert.True(Math.Max(decoded.Width, decoded.Height) <= 2048);
+        var expectedRatio = 3046.0 / 4096.0;
+        var actualRatio = (double)decoded.Width / decoded.Height;
+        Assert.InRange(Math.Abs(actualRatio - expectedRatio), 0, 0.01);
+        var sample = decoded.GetPixel(decoded.Width / 2, decoded.Height / 2);
+        Assert.True(sample.Blue > sample.Red && sample.Blue > 150);
+
+        var html = PdfAdaptiveHtmlBuilder.Build(result, new BookReaderPreferences());
+        Assert.Contains("data:image/jpeg;base64,", html);
+        Assert.True(html.IndexOf("<img", StringComparison.Ordinal) <
+            html.IndexOf("Map caption - Page 7", StringComparison.Ordinal), html);
+    }
 }

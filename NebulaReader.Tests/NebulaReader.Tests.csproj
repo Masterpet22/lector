@@ -50,6 +50,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Fixtures\mixed_and_scanned.pdf" />
     <EmbeddedResource Include="Fixtures\mixed_reflow_fixed.epub" />
+    <EmbeddedResource Include="Fixtures\inline_symbols_regression.pdf" />
   </ItemGroup>
 
   <ItemGroup>
