@@ -1,92 +1,66 @@
 # Plan de desarrollo · lectura PDF y EPUB
 
-**Estado general:** fases 1 y 2 completadas el 3 de diciembre de 2026 y fases 3, 4 y 5 completadas el 4 de diciembre de 2026; fase 6 pendiente. Implementar por fases en Android y Windows, con lectura local sin conexión y sin modificar los documentos originales. Orden recomendado: imágenes del PDF adaptable → OCR → herramientas de texto del PDF normal → navegación → tipografía → interfaz.
+**Estado general:** fases 1 a 6 pendientes. Orden recomendado: fidelidad de imágenes → selección directa → resaltado → dibujo → interfaz y tipografía → diálogos. Mantener lectura local sin conexión y conservar intactos los documentos originales.
 
-## Punto de partida
-
-- El [PDF adaptable](NebulaReader/Views/PdfAdaptiveReaderPage.cs) ya ofrece búsqueda, selección, copia, compartir, comentarios, tema nocturno y tipografía. El [extractor](NebulaReader/Services/PdfTextExtractor.cs) obtiene imágenes y coordenadas con límites de memoria; el [HTML](NebulaReader/Services/PdfAdaptiveHtmlBuilder.cs) las ordena respecto a los bloques de texto. Las páginas sin texto muestran una representación acotada de la página completa como imagen.
-- El [PDF normal](NebulaReader/Views/ReaderPage.xaml) conserva el diseño, zoom, marcadores, miniaturas y barra de páginas. Desde la fase 3 ofrece también búsqueda, selección, copia, compartir y comentarios sobre texto nativo u OCR.
-- EPUB y PDF adaptable usan cabeceras y barras distintas del visor normal. «Fuente» recorre tres familias sin mostrarlas. La fuente y tamaño se guardan [por libro](NebulaReader/Models/BookReaderPreferences.cs), pero faltan valores tipográficos en los [ajustes generales](NebulaReader/Services/ReaderSettingsService.cs).
-- Para el PDF normal, las funciones de texto previstas son **buscar, seleccionar, copiar, compartir y comentar**. La tipografía de la página original no cambiará porque alteraría su maquetación. El OCR local aportará texto a páginas escaneadas; si no se ejecuta o falla, la página original seguirá visible.
-
-## Fase 1 · Imágenes en el PDF adaptable
-
-**Estado:** completada el 3 de diciembre de 2026.
-
-- Revisar imágenes incrustadas, máscaras, transparencia, orientación y páginas con varias imágenes. Identificar por qué se omite cada recurso, mantener límites de memoria y extraer una página a la vez.
-- Ordenar texto e imágenes mediante sus coordenadas, considerando columnas, ilustraciones antes/entre/después de párrafos y recursos decorativos. Mantener color, proporción y orden de lectura; evitar imágenes duplicadas. Para gráficos relevantes que no se puedan extraer, evaluar una representación acotada de la región original y conservar siempre el acceso a «Página original».
-- Probar tema nocturno, selección de texto y documentos largos con imágenes. Las páginas sin capa de texto entran también en el modo adaptable y muestran sus imágenes; «Página original» permanece disponible. Solo se vuelve automáticamente a la vista original si no se puede mostrar ninguna imagen.
-
-**Criterio de aceptación.** Un PDF con texto e ilustraciones en color muestra las ilustraciones en el lugar correcto en Android y Windows. Un PDF compuesto solo por imágenes también entra en el modo adaptable y muestra la imagen correspondiente a cada página. Una imagen no compatible no oculta el texto ni bloquea la página original; el consumo de memoria permanece acotado al avanzar por muchas páginas.
-
-**Implementación y verificación.** Se admiten JPEG incrustados además de PNG y se conserva la transparencia de máscaras decodificables. El texto se separa por líneas cuando una ilustración queda entre ellas; las imágenes se insertan por coordenadas y columna, sin repetir una misma colocación. En páginas con texto se limitan a 16 imágenes, 8 MB de datos por página, 3 MB por imagen y 8 millones de píxeles por imagen. En páginas sin texto, una representación nativa de toda la página, limitada a 1600 píxeles en su dimensión mayor, conserva las imágenes y su disposición aunque superen los límites del extractor. Los recursos no decodificables se omiten sin perder texto y «Página original» sigue disponible. Las pruebas automatizadas cubren JPEG, color, orden, columnas, duplicados, límites, tema nocturno y página escaneada. La compilación Windows terminó sin advertencias y la variante Android de pruebas se verificó en un teléfono con imagen en color, tema nocturno y navegación hacia una página compuesta solo por imágenes sin salir del modo adaptable. La inspección visual de Windows queda pendiente porque la herramienta de control de la interfaz no pudo iniciarse.
-
-## Fase 2 · OCR local para páginas escaneadas
-
-**Estado:** completada el 3 de diciembre de 2026.
-
-- Evaluar y elegir un motor OCR que funcione **sin conexión** en Android desde API 24 y en Windows. Comparar licencia, tamaño de la app y de los modelos, precisión en español e inglés, acentos, tiempos y memoria. Definir cómo se distribuyen los idiomas y una alternativa clara si un modelo no está disponible.
-- Detectar páginas sin capa de texto o con texto insuficiente sin repetir OCR sobre páginas que ya tienen texto válido. Ofrecer «Reconocer texto» para la página actual y, opcionalmente, para el documento con progreso y cancelación. Procesar páginas de una en una fuera del hilo de interfaz y limitar resolución, memoria y trabajo simultáneo.
-- Convertir las palabras y líneas reconocidas en texto ordenado y rectángulos de coordenadas PDF. Corregir orientación de la página y contemplar columnas; conservar la confianza de reconocimiento para evitar resaltados o anclajes engañosos. Integrar el resultado con el PDF adaptable sin duplicar como ilustración la imagen completa de la página escaneada.
-- Guardar los resultados derivados en una caché privada y acotada, identificada por documento, página, idioma y versión del OCR. Invalidarla si cambia el archivo o el modelo. No modificar el PDF original ni incluir la caché reconstruible en el respaldo; los comentarios creados sobre texto OCR sí se respaldan con sus anclajes.
-- Mantener las imágenes visibles en el modo adaptable y «Página original» como salida inmediata cuando el OCR no encuentre texto, se cancele o falle. Mostrar al usuario el estado y las limitaciones del resultado reconocido.
-
-**Criterio de aceptación.** Sin Internet, una página escaneada en español y otra en inglés producen texto legible y seleccionable en Android y Windows; búsqueda, copia y navegación llegan al mismo pasaje. Los resaltados coinciden con la página original incluso tras giro y zoom. Un documento largo puede cancelarse sin bloquear la interfaz y no se vuelve a reconocer una página cuyo resultado válido esté en caché.
-
-**Implementación y verificación.** Android utiliza [ML Kit Text Recognition v2 con el modelo latino incluido](https://developers.google.com/ml-kit/vision/text-recognition/v2/android), disponible desde API 23 y sin descarga al reconocer; el modelo aumenta la app aproximadamente 4 MB por arquitectura. El [enlace .NET](https://www.nuget.org/packages/Xamarin.Google.MLKit.TextRecognition) es MIT y la biblioteca Java se rige por los términos de ML Kit. Windows usa `Windows.Media.Ocr` y los paquetes OCR de idioma instalados; si falta el idioma elegido, se informa cómo instalarlo o elegir otro. Las páginas sin texto suficiente se reconocen de una en una, con imagen de hasta 1800 píxeles, progreso y cancelación. Las líneas y palabras guardan coordenadas PDF; las columnas claramente separadas se leen en orden, y el resaltado en la página original usa la misma transformación de zoom y desplazamiento del visor. Los motores usados no entregan una confianza comparable para cada palabra: no se inventa una puntuación y se advierte que el texto puede contener errores. Si no se obtiene texto, permanece la imagen y siempre está disponible «Página original»; cuando el OCR encuentra solo unas pocas palabras sobre una portada ilustrada, conserva la imagen completa antes de la transcripción. Los escaneos de texto extenso reemplazan la imagen completa con texto adaptable para no duplicar toda la página. Los resultados se guardan en caché privada de 32 MB, por SHA-256 del archivo, página, idioma y versión del OCR; el cambio a `pdf-ocr-v2` invalida resultados anteriores y los respaldos no incluyen esta caché. Los comentarios sí conservan sus anclajes PDF en la base de datos respaldada.
-
-**Pruebas.** Pasan 191 pruebas automatizadas; Android y Windows compilan sin advertencias. En el teléfono, sin Wi-Fi ni datos, se reconocieron páginas escaneadas en español e inglés; la búsqueda sin acento de «capítulo» y la búsqueda inglesa llegaron al pasaje. Se verificó visualmente el resaltado sobre la página original en vertical, con zoom, desplazamiento y giro horizontal. Un OCR de 40 páginas se canceló tras 34 sin bloquear los controles. La caché anterior dejó de ofrecer texto al instalar la versión nueva; la caché `pdf-ocr-v2` volvió a mostrar una página reconocida al salir y entrar sin repetir OCR. Se corrigió y comprobó el regreso inmediato desde un resultado de búsqueda de la página 4 mientras el lector original estaba en la 3: se abre la página 4 con el resaltado correcto. El botón Atrás también conserva la página 5 elegida en el modo adaptable. En Windows, se ejecutó el motor local con `es-MX` y `en-US` sobre ambas páginas de prueba y se obtuvieron líneas legibles; una muestra inglesa con letra diminuta mostró errores, como límite de precisión. Con el PDF «El Señor de los Anillos» abierto en la app Windows, el OCR español reconoció el título de la portada, la búsqueda de «TOLKIEN» abrió la coincidencia y «Página original» resaltó la palabra sobre la imagen. Se corrigió además la pérdida de portadas tras OCR: si hay poco texto reconocido, la ilustración se muestra antes de la transcripción; se verificó visualmente al reabrir la página desde la caché.
-
-## Fase 3 · Funciones de texto en el PDF normal
-
-**Estado:** completada el 4 de diciembre de 2026.
-
-- Reutilizar la búsqueda local incremental sobre la capa de texto PDF y los resultados OCR disponibles para mostrar contexto y saltar a coincidencias resaltadas en la página original, con cancelación y límite de resultados. Permitir iniciar OCR de las páginas aún no reconocidas cuando una búsqueda deba abarcar un PDF escaneado.
-- Alinear una capa de texto seleccionable con las coordenadas PDF mientras se ajusta, amplía, desplaza o gira la página. Permitir pulsación y tiradores en Android, ratón y teclado en Windows, sin interferir con los gestos de página cuando no hay selección.
-- Ofrecer Copiar, Compartir texto y Comentar con el fragmento exacto. Reutilizar los comentarios existentes y mostrar sus resaltados en el PDF normal.
-- Si una página carece de capa de texto y de OCR, ofrecer «Reconocer texto» y mantener zoom, marcadores y lectura visual. No aplicar cambios de fuente a la página original.
-
-**Criterio de aceptación.** Se puede buscar, seleccionar varias líneas, copiar, compartir y comentar directamente en un PDF con capa de texto o con OCR completado. Coincidencias y comentarios permanecen alineados tras zoom, giro y desplazamiento. Un PDF escaneado sigue siendo legible antes y después de reconocer su texto.
-
-**Implementación y verificación.** La página normal extrae palabras y rectángulos en coordenadas PDF y reutiliza los resultados OCR en caché. La búsqueda local recorre una página a la vez, presenta contexto y progreso, admite cancelación y limita los resultados a 200; «OCR documento» permite reconocer páginas escaneadas pendientes. La selección por arrastre y tiradores en Android, y por ratón o teclado en Windows, usa la misma transformación que dibuja la página. Copiar, Compartir y Comentar usan el fragmento seleccionado; los comentarios se guardan con su anclaje y se resaltan en la página original. Si falta texto se ofrece «Reconocer texto» sin ocultar la imagen ni alterar la fuente del PDF. La barra de herramientas y los paneles de búsqueda y notas quedan por delante de las barras de navegación.
-
-**Pruebas.** Pasan 193 pruebas automatizadas. La aplicación compiló para Windows y Android ARM64; la compilación Android terminó sin advertencias y la de Windows solo mostró la advertencia NU1801 por no poder consultar nuget.org. En Windows, con «El Señor de los Anillos», la búsqueda incremental encontró y resaltó «Mordor»; la selección de varias líneas quedó alineada, se verificó el texto copiado al pegarlo, se abrió el panel Compartir y se guardó, visualizó y eliminó un comentario de prueba. En el teléfono, la variante de pruebas reconoció el PDF escaneado en español: se buscó «capitulo», se seleccionaron dos líneas, se copió su texto y se guardó y eliminó un comentario con resaltado. Tras el ajuste final de capas, se reinstaló la APK de pruebas y se comprobó otra vez la legibilidad del escaneo, la selección de dos líneas y la barra de herramientas.
-
-## Fase 4 · Barra para navegar en PDF adaptable y EPUB
-
-**Estado:** completada el 4 de diciembre de 2026.
-
-- Adaptar la barra del visor normal al PDF adaptable: rango de 1 al total de páginas, vista previa del número durante el arrastre y salto al soltar. Sincronizar con Anterior/Siguiente, búsqueda, marcadores, comentarios y retorno a «Página original».
-- Añadir al EPUB ajustable navegación por capítulo y avance dentro del capítulo, mostrando título y porcentaje. No presentar capítulos como páginas fijas: su paginación cambia con la tipografía. En EPUB fijo, navegar por las unidades del orden de lectura y conservar el zoom.
-- Evitar recargas por cada movimiento de la barra, cancelar saltos anteriores y guardar el pasaje al cerrar. Considerar pantalla estrecha, orientación horizontal y teclado.
-
-**Criterio de aceptación.** La barra permite llegar al principio, a un punto intermedio y al final; indicador y contenido coinciden. Al reabrir se recupera el pasaje y un documento grande responde durante el arrastre.
-
-**Implementación y verificación.** El PDF adaptable muestra una barra del 1 al total de páginas con vista previa del número; al soltar el control se extrae solo la página elegida. Los saltos anteriores se cancelan y la barra se sincroniza con Anterior/Siguiente, búsqueda, marcadores, comentarios y el regreso a la página original. En EPUB ajustable hay una barra para unidades del índice y otra para el porcentaje dentro del capítulo, con título y porcentaje visibles; el cambio de porcentaje desplaza el WebView sin reconstruir el capítulo. En EPUB fijo se muestra solo la barra de unidades y se conserva el zoom existente. Los saltos de teclado se agrupan con una breve espera y el pasaje se guarda al salir. En Windows, el PDF de 1304 páginas llegó al inicio, a la mitad y al final con indicador y contenido concordantes; el EPUB ajustable llegó al 49 % y recuperó el mismo pasaje al reabrir, y la barra cambió a la unidad fija. En Android, la variante de pruebas `app.nebulareader.pruebas` abrió un PDF de una página con la barra desactivada y un PDF de dos páginas: la barra saltó de la página escaneada 2/2 a la página ilustrada 1/2. En el EPUB de prueba, el avance llegó al 50 % y la barra de unidades abrió la página fija 2/2; los controles quedaron visibles en pantalla vertical. Pasan 193 pruebas automatizadas. Windows y Android ARM64 compilaron; Android terminó con 0 advertencias y 0 errores, y Windows solo mostró NU1801 al consultar nuget.org sin conexión.
-
-## Fase 5 · Lista de fuentes y valores generales
-
-**Estado:** completada el 4 de diciembre de 2026.
-
-- Hacer que «Fuente» abra una lista accesible con nombre y muestra renderizada en cada familia. Señalar la fuente activa y aplicarla al tocarla. Definir fuentes integradas o equivalencias fiables en Android y Windows, con alternativa visible si alguna falta.
-- Añadir en Configuración fuente y tamaño iniciales para PDF adaptable y EPUB ajustable, con vista previa y restablecimiento. Un libro nuevo hereda esos valores; el cambio dentro de un libro se guarda como excepción. «Restablecer este libro» adopta los valores generales actuales.
-- Mantener el rango de tamaños admitido y conservar la ubicación al cambiar tipografía. El EPUB fijo y el PDF original preservan su diseño.
-- Exportar e importar los nuevos valores generales en el respaldo, aceptando respaldos anteriores sin esos campos y manteniendo las excepciones por libro.
-
-**Criterio de aceptación.** La lista permite comparar fuentes antes de elegir. Un libro nuevo hereda los ajustes generales, una excepción sobrevive al reinicio y al respaldo, y restablecer vuelve a los valores generales sin perder el pasaje.
-
-**Implementación y verificación.** «Fuente» abre una lista accesible con Serif, Sin serifas y Monoespaciada, cada una con una muestra HTML renderizada como en el libro, e indica la selección activa. El estilo usa fuentes del sistema con alternativas CSS para Android y Windows. Configuración guarda fuente y tamaño iniciales entre 70 % y 200 %, muestra una vista previa y permite restablecerlos. Los libros nuevos heredan esos valores; los cambios de cada libro se guardan por separado y «Restablecer» en el lector toma los valores generales actuales sin reiniciar la posición. EPUB de diseño fijo y PDF original mantienen su maquetación. El respaldo incluye los valores nuevos y acepta respaldos anteriores sin ellos. En Windows se comprobó visualmente el ajuste general, su persistencia tras reiniciar la app, la lista de fuentes y el cambio de tipografía en un EPUB sin perder el pasaje. En Android, la APK de pruebas mostró las tres muestras distintas y la fuente activa; se aplicaron Monoespaciada y Serif al EPUB de prueba conservando el contenido y la posición. En Configuración se comprobó que la vista previa cambia al elegir Monoespaciada y al subir el tamaño a 140 %; después se restablecieron Serif y 100 %. Pasan 193 pruebas automatizadas. Android ARM64 compiló con 0 advertencias y 0 errores; Windows compiló con 0 errores y la advertencia NU1801 al no poder consultar nuget.org.
-
-## Fase 6 · Interfaz coherente e iconos compactos
+## Fase 1 · Orden de imágenes pequeñas en PDF adaptable
 
 **Estado:** pendiente.
 
-- Rediseñar PDF adaptable y EPUB con una cabecera compacta, área de lectura prioritaria, navegación y panel de opciones similares al visor PDF/CBR/CBZ. Reutilizar colores, espaciado, tamaños táctiles, pantalla completa y áreas seguras; mantener accesibles las acciones secundarias.
-- Crear iconos SVG del estilo existente para acciones frecuentes donde ahorren espacio: volver, buscar, índice/notas, marcador, noche, tamaño de letra, anterior/siguiente, restablecer y página original. Mantener texto o ayuda contextual cuando un icono pueda resultar ambiguo; «Fuente» debe seguir siendo reconocible.
-- Dar a cada icono nombre accesible, estado y contraste adecuados. Verificar táctil, ratón, teclado, lector de pantalla y orientación horizontal. La barra de selección debe mantener claras Copiar, Compartir texto y Comentar.
-- Compartir componentes visuales entre EPUB y PDF adaptable sin confundir capítulos con páginas ni alterar el EPUB de diseño fijo.
+- Reproducir con la página 181 de «El Señor de los Anillos» mostrada en las capturas: registrar coordenadas, tamaño, matriz de transformación y orden de los tres símbolos pequeños, del texto vecino y de sus posiciones en la página original. Añadir una muestra de regresión que conserve estos casos sin depender del libro completo.
+- Distinguir ilustraciones de bloque de imágenes pequeñas integradas en una línea, como símbolos o marcas. Insertar estas últimas junto al fragmento y la línea correspondientes, según su posición y línea base; respetar columnas y el orden real de lectura cuando varias imágenes comparten altura.
+- Revisar la extracción y `PdfAdaptiveHtmlBuilder.FindInsertionIndex` para que la asociación no dependa solo de la distancia al bloque ni de ordenar por altura. Conservar transparencia, proporción y límites de memoria; no descartar automáticamente una imagen pequeña por su tamaño.
 
-**Criterio de aceptación.** Las vistas se reconocen como parte del mismo lector y dejan más espacio al contenido sin perder funciones. Los paneles no tapan el fragmento seleccionado ni el indicador; todas las acciones son comprensibles y utilizables en Android y Windows.
+**Criterio de aceptación.** Los tres símbolos aparecen en el mismo orden y junto al mismo pasaje que en la página original, en Windows y Android. Otras páginas con imágenes en línea, ilustraciones grandes, columnas o solo imágenes conservan su orden, sin duplicados ni texto oculto.
+
+## Fase 2 · Selección directa y acciones según contexto
+
+**Estado:** pendiente.
+
+- En el PDF normal, iniciar selección sobre texto con pulsación prolongada en Android y arrastre de ratón en Windows, sin activar «Seleccionar» ni abrir antes «Buscar y seleccionar texto». Mantener tiradores táctiles, selección de varias líneas, teclado y posibilidad de cancelar; los gestos de cambio de página deben seguir funcionando cuando no se inicia una selección.
+- Mostrar junto a la selección un menú compacto con Copiar, Compartir texto, Comentar y Resaltar; ocultarlo al borrar la selección, cambiar de página o abrir otro panel. Reutilizar el fragmento exacto y las coordenadas de texto nativo u OCR. En PDF adaptable y EPUB ajustable, armonizar la barra contextual con el mismo comportamiento, sin duplicar el menú nativo del sistema.
+- Dar acceso independiente y visible a Buscar, Reconocer texto de la página, OCR del documento y Notas o marcadores, según proceda. Quitar la ventana general «Buscar y seleccionar texto» y el botón «Seleccionar», conservando búsqueda y OCR utilizables sin selección.
+
+**Criterio de aceptación.** Desde una página PDF normal se puede seleccionar por gesto y usar las cuatro acciones contextuales sin abrir una ventana previa. Buscar y OCR funcionan sin selección. La selección y sus acciones siguen alineadas después de zoom, desplazamiento y giro, tanto con texto nativo como reconocido.
+
+## Fase 3 · Resaltado persistente de texto
+
+**Estado:** pendiente.
+
+- Guardar resaltados por libro, página y anclaje de texto con rectángulos PDF, color y contexto suficiente para recuperar el pasaje. Aceptar una o varias líneas de texto nativo u OCR y mostrar el resaltado en la página normal y en el modo adaptable cuando corresponda.
+- Ofrecer crear, cambiar color y quitar un resaltado desde el menú contextual y desde una lista de anotaciones. Evitar que el color tape el texto; distinguir selección temporal, resultado de búsqueda, comentario y resaltado guardado.
+- Incluir los resaltados en respaldo e importación, con compatibilidad para respaldos antiguos. Mantener intacto el PDF original y conservar los anclajes al cambiar zoom, orientación o dispositivo.
+
+**Criterio de aceptación.** Un resaltado de varias líneas reaparece en el mismo pasaje tras cerrar, reabrir y restaurar un respaldo; se puede editar o eliminar y coincide visualmente con el texto original y OCR en Android y Windows.
+
+## Fase 4 · Dibujo sobre páginas PDF
+
+**Estado:** pendiente.
+
+- Añadir un modo Lápiz con color, grosor, borrador y Deshacer/Rehacer. Dibujar mediante tacto, lápiz o ratón sobre la página original, con trazos fluidos y sin activar selección ni navegación durante un trazo. Mostrar claramente cuándo está activo y cómo salir.
+- Guardar los trazos en coordenadas de la página PDF, separados del archivo original, para que permanezcan alineados con zoom, desplazamiento, ajuste y rotación. Limitar memoria y frecuencia de guardado en documentos largos; permitir eliminar trazos de la página.
+- Integrar los dibujos en la lista de anotaciones y en el respaldo, con restauración y compatibilidad con datos anteriores. Al entrar al modo adaptable, conservar los dibujos para la página original y ofrecer volver a ella para verlos o editarlos.
+
+**Criterio de aceptación.** Se puede dibujar, borrar, deshacer y rehacer en Android y Windows. Los trazos se mantienen sobre el mismo lugar al girar, ampliar, salir y reabrir; se recuperan del respaldo y nunca alteran el PDF fuente.
+
+## Fase 5 · Fuentes, navegación e interfaz de anotación
+
+**Estado:** pendiente.
+
+- Cambiar el selector de fuente de PDF adaptable y EPUB ajustable por un desplegable con las familias disponibles y una sola muestra de texto. La muestra cambia al recorrer opciones; Aplicar confirma la elegida y Cancelar conserva la anterior y la posición de lectura. Indicar visualmente y mediante accesibilidad la opción activa.
+- Quitar la barra «Avance» **dentro del capítulo EPUB ajustable**, ya que el desplazamiento lateral del contenido cumple esa función. Mantener el porcentaje y la posición guardada calculados desde el desplazamiento, así como la barra para elegir capítulo. Conservar la barra de páginas del PDF y la navegación por unidades del EPUB fijo.
+- Rediseñar búsqueda, OCR, selección, resaltado, dibujo, notas y opciones con el lenguaje visual actual: cabecera compacta, prioridad al contenido, controles táctiles, área segura y paneles que no cubran el pasaje ni el indicador. Crear iconos SVG a partir del estilo de los recursos existentes para las acciones que sigan siendo inequívocas; mantener etiquetas o ayuda contextual para Lápiz, Resaltar, OCR y acciones ambiguas.
+
+**Criterio de aceptación.** La muestra única permite comparar fuentes sin varias líneas repetidas; el cambio no pierde el pasaje. EPUB ajustable conserva avance y restauración sin la segunda barra. Las herramientas nuevas se entienden y se usan en pantalla estrecha, horizontal, con ratón, teclado y lector de pantalla.
+
+## Fase 6 · Diálogos y recursos del sistema
+
+**Estado:** pendiente.
+
+- Inventariar cuadros de confirmación, menús de acciones, selector de idioma OCR, compartir, selección nativa de texto, elección de archivos, permisos y avisos en Android y Windows. Unificar los diálogos que pertenecen a la app con sus colores, tipografía, bordes, iconos y estados de foco, y reutilizar componentes en biblioteca y lectores.
+- Para ventanas cuyo aspecto controla el sistema operativo, aplicar el tema oscuro y color de acento cuando la plataforma lo permita. Mantener el selector de archivos, permisos, hoja de compartir y ayudas de accesibilidad nativos; acompañarlos con una entrada o resultado dentro de la app cuando su aspecto no pueda personalizarse.
+- Comprobar contraste, tamaño táctil, teclado, foco, lectores de pantalla, cancelación y regreso al lector sin perder selección o progreso. Evitar dos menús de selección superpuestos entre Android, WebView y la app.
+
+**Criterio de aceptación.** Los diálogos propios mantienen la apariencia de Nebula Reader y las ventanas obligatorias del sistema se presentan con el tema permitido por Android o Windows. Cancelar o completar cada flujo devuelve al lector sin estados colgados ni pérdida del pasaje.
 
 ## Validación y cierre
 

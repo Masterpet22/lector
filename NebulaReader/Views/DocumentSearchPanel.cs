@@ -15,6 +15,7 @@ internal sealed class DocumentSearchPanel : ContentView
     private readonly Label _status = new() { Text = "Escribe un término para buscar.", TextColor = Colors.White,
         FontSize = 12 };
     private readonly CollectionView _results;
+    private readonly Grid _layout;
     private CancellationTokenSource? _searchCancellation;
     private int _generation;
 
@@ -54,11 +55,16 @@ internal sealed class DocumentSearchPanel : ContentView
             Hide();
             await _navigate(item.Hit);
         };
-        var root = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto),
+        _layout = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto),
             new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) },
             Padding = new Thickness(6, 3), HeightRequest = 240 };
-        root.Add(controls, 0, 0); root.Add(_status, 0, 1); root.Add(_results, 0, 2);
-        Content = root;
+        _layout.Add(controls, 0, 0); _layout.Add(_status, 0, 1); _layout.Add(_results, 0, 2);
+        Content = _layout;
+    }
+
+    public void SetAvailableHeight(double pageHeight)
+    {
+        if (pageHeight > 0) _layout.HeightRequest = Math.Clamp(pageHeight * .38, 100, 240);
     }
 
     public void Show()

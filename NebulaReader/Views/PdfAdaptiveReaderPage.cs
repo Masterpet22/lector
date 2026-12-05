@@ -12,6 +12,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
 {
     private readonly ILibraryDatabase _database;
     private readonly IReaderSettingsService _settings;
+    private readonly IFullScreenService _fullScreenService;
     private readonly PdfOcrService _ocr;
     private readonly PdfOcrCache _ocrCache = new(Path.Combine(FileSystem.CacheDirectory, "pdf_ocr"));
     private readonly WebView _web = new();
@@ -28,6 +29,10 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
     private readonly Button _recognizeCurrent = new() { Text = "Reconocer texto" };
     private readonly Button _recognizeDocument = new() { Text = "OCR documento" };
     private readonly Button _cancelRecognition = new() { Text = "Cancelar OCR", IsVisible = false };
+    private readonly Button _night = TextReaderChrome.Icon("nebula_filter_night.png", "Activar modo nocturno");
+    private readonly Button _fullScreen = TextReaderChrome.Icon("nebula_fullscreen_enter.png", "Activar pantalla completa");
+    private readonly Button _optionsButton = TextReaderChrome.Icon("nebula_reading_options.png", "Abrir opciones de lectura");
+    private Border? _optionsPanel;
     private readonly Label _ocrStatus = new() { TextColor = Colors.White, FontSize = 12,
         VerticalOptions = LayoutOptions.Center, IsVisible = false };
     private IDispatcherTimer? _timer;
@@ -61,14 +66,18 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
     private readonly SemaphoreSlim _pageLoadGate = new(1, 1);
 
     public PdfAdaptiveReaderPage(ILibraryDatabase database, IReaderSettingsService settings,
-        PdfOcrService ocr)
+        PdfOcrService ocr, IFullScreenService fullScreenService)
     {
         _database = database;
         _settings = settings;
+        _fullScreenService = fullScreenService;
         _ocr = ocr;
         Title = "Texto PDF";
         BackgroundColor = Color.FromArgb("#08070E");
         Shell.SetNavBarIsVisible(this, false);
+#if ANDROID
+        SafeAreaEdges = new Microsoft.Maui.SafeAreaEdges(Microsoft.Maui.SafeAreaRegions.Container);
+#endif
         _web.Navigating += (_, e) =>
         {
             if (e.Url is { } url && !url.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase) &&
@@ -83,27 +92,28 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             LoadBookmarksAsync, OpenBookmarkAsync, OpenCommentAsync,
             note => $"Página {note.PageNumber}");
 
-        var original = new Button { Text = "Página original" };
+        var originalBack = TextReaderChrome.Icon("nebula_back.png", "Volver a la página original del PDF");
+        originalBack.Clicked += async (_, _) => await ReturnToOriginalAsync();
+        var original = TextReaderChrome.Icon("nebula_original_page.png", "Volver a la página original del PDF");
         original.Clicked += async (_, _) => await ReturnToOriginalAsync();
-        var notes = new Button { Text = "Notas" };
+        var notes = TextReaderChrome.Icon("nebula_notes.png", "Abrir marcadores y comentarios");
         notes.Clicked += async (_, _) =>
         {
+            HideOptions();
             await _selectionBar.ClearAsync();
             await _notesPanel.ShowAsync(true);
         };
-        var header = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto),
-                new RowDefinition(GridLength.Auto) },
-            ColumnDefinitions = { new ColumnDefinition(GridLength.Star),
-            new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto) },
-            Padding = new Thickness(8, 6), ColumnSpacing = 6 };
-        header.Add(_title, 0, 0); header.Add(notes, 1, 0); header.Add(original, 2, 0);
-        header.Add(_ocrStatus, 0, 1); Grid.SetColumnSpan(_ocrStatus, 3);
+        var search = TextReaderChrome.Icon("nebula_search.png", "Buscar en el documento");
+        search.Clicked += (_, _) => { HideOptions(); _searchPanel.Show(); };
+        _optionsButton.Clicked += async (_, _) => await ToggleOptionsAsync();
+        var header = new VerticalStackLayout { Spacing = 0 };
+        header.Children.Add(TextReaderChrome.Header(_title, originalBack, search, _optionsButton));
+        header.Children.Add(_ocrStatus);
 
-        var night = new Button { Text = "Noche" };
-        night.Clicked += async (_, _) => await ChangeStyleAsync(p => p.TextNightMode = !p.TextNightMode);
-        var smaller = new Button { Text = "A−" };
+        _night.Clicked += async (_, _) => await ChangeStyleAsync(p => p.TextNightMode = !p.TextNightMode);
+        var smaller = TextReaderChrome.Icon("nebula_text_smaller.png", "Reducir tamaño de letra");
         smaller.Clicked += async (_, _) => await ChangeStyleAsync(p => p.TextFontPercent = Math.Max(70, p.TextFontPercent - 10));
-        var larger = new Button { Text = "A+" };
+        var larger = TextReaderChrome.Icon("nebula_text_larger.png", "Aumentar tamaño de letra");
         larger.Clicked += async (_, _) => await ChangeStyleAsync(p => p.TextFontPercent = Math.Min(200, p.TextFontPercent + 10));
         var family = new Button { Text = "Fuente" };
         family.Clicked += async (_, _) =>
@@ -111,25 +121,30 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             var chosen = await TextFontPicker.ChooseAsync(this, _preferences.TextFontFamily);
             if (chosen is { } selected) await ChangeStyleAsync(p => p.TextFontFamily = selected);
         };
-        var reset = new Button { Text = "Restablecer" };
+        var reset = TextReaderChrome.Icon("nebula_reset_book.png", "Restablecer fuente y tamaño de este libro");
         reset.Clicked += async (_, _) => await ChangeStyleAsync(p =>
         { p.TextNightMode = false; p.TextFontPercent = _settings.DefaultTextFontPercent; p.TextFontFamily = _settings.DefaultTextFontFamily; });
-        var controls = new HorizontalStackLayout { Spacing = 6, Padding = new Thickness(8, 2) };
-        var search = new Button { Text = "Buscar en el documento" };
-        search.Clicked += (_, _) => _searchPanel.Show();
+        _fullScreen.Clicked += (_, _) =>
+        {
+            _fullScreenService.ToggleFullScreen();
+            SyncFullScreenButton();
+        };
         _recognizeCurrent.Clicked += async (_, _) => await StartRecognitionAsync(document: false);
         _recognizeDocument.Clicked += async (_, _) => await StartRecognitionAsync(document: true);
         _cancelRecognition.Clicked += (_, _) => _ocrCancellation?.Cancel();
-        foreach (var button in new[] { search, _recognizeCurrent, _recognizeDocument,
-            _cancelRecognition, night, smaller, larger, family, reset }) controls.Children.Add(button);
-        var options = new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = controls };
+        _optionsPanel = TextReaderChrome.Options(original, notes, _recognizeCurrent,
+            _recognizeDocument, _cancelRecognition, _night, smaller, larger, family, reset, _fullScreen);
         var toolbar = new Grid();
-        toolbar.Add(options);
+        toolbar.Add(_optionsPanel);
         toolbar.Add(_selectionBar);
+        _selectionBar.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(IsVisible) && _selectionBar.IsVisible) HideOptions();
+        };
 
-        var previous = new Button { Text = "‹ Anterior" };
+        var previous = TextReaderChrome.Icon("nebula_previous.png", "Página anterior del PDF adaptable");
         previous.Clicked += async (_, _) => await ChangePageAsync(-1);
-        var next = new Button { Text = "Siguiente ›" };
+        var next = TextReaderChrome.Icon("nebula_next.png", "Página siguiente del PDF adaptable");
         next.Clicked += async (_, _) => await ChangePageAsync(1);
         SemanticProperties.SetDescription(_pageSlider, "Ir a página del PDF adaptable");
         _pageSlider.DragStarted += (_, _) =>
@@ -149,13 +164,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             _pageSliderDragging = false;
             _ = JumpToPageAsync((int)Math.Round(_pageSlider.Value));
         };
-        var footer = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto),
-                new RowDefinition(GridLength.Auto) },
-            ColumnDefinitions = { new ColumnDefinition(GridLength.Auto),
-            new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
-            Padding = new Thickness(8, 6), ColumnSpacing = 8 };
-        footer.Add(_pageSlider, 0, 0); Grid.SetColumnSpan(_pageSlider, 3);
-        footer.Add(previous, 0, 1); footer.Add(_position, 1, 1); footer.Add(next, 2, 1);
+        var footer = TextReaderChrome.Navigation(_position, previous, next, _pageSlider);
         var root = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto),
             new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star),
             new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto) } };
@@ -173,9 +182,55 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             _originalReader = reader;
     }
 
+    protected override void OnSizeAllocated(double width, double height)
+    {
+        base.OnSizeAllocated(width, height);
+        _searchPanel.SetAvailableHeight(height);
+    }
+
+    protected override bool OnBackButtonPressed()
+    {
+        if (_optionsPanel?.IsVisible == true) { HideOptions(); return true; }
+        if (_notesPanel.IsVisible) { _notesPanel.Hide(); return true; }
+        if (_searchPanel.IsVisible) { _searchPanel.Hide(); return true; }
+        if (_selectionBar.IsVisible) { _ = _selectionBar.ClearAsync(); return true; }
+        return base.OnBackButtonPressed();
+    }
+
+    private async Task ToggleOptionsAsync()
+    {
+        if (_optionsPanel == null) return;
+        var show = !_optionsPanel.IsVisible;
+        if (show)
+        {
+            await _selectionBar.ClearAsync();
+            _searchPanel.Hide();
+            _notesPanel.Hide();
+        }
+        _optionsPanel.IsVisible = show;
+        TextReaderChrome.SetSelected(_optionsButton, show,
+            "Cerrar opciones de lectura", "Abrir opciones de lectura");
+    }
+
+    private void HideOptions()
+    {
+        if (_optionsPanel != null) _optionsPanel.IsVisible = false;
+        TextReaderChrome.SetSelected(_optionsButton, false,
+            "Cerrar opciones de lectura", "Abrir opciones de lectura");
+    }
+
+    private void SyncFullScreenButton()
+    {
+        _fullScreen.ImageSource = _fullScreenService.IsFullScreen
+            ? "nebula_fullscreen_exit.png" : "nebula_fullscreen_enter.png";
+        SemanticProperties.SetDescription(_fullScreen, _fullScreenService.IsFullScreen
+            ? "Salir de pantalla completa" : "Activar pantalla completa");
+    }
+
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        SyncFullScreenButton();
         if (_loaded) { _timer?.Start(); _selectionBar.Start(); return; }
         _loaded = true;
         try
@@ -188,6 +243,8 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
                     VisualFilter = _settings.VisualFilter,
                     TextNightMode = _settings.VisualFilter == ReaderVisualFilter.NightInvert,
                     TextFontPercent = _settings.DefaultTextFontPercent, TextFontFamily = _settings.DefaultTextFontFamily };
+            TextReaderChrome.SetSelected(_night, _preferences.TextNightMode,
+                "Desactivar modo nocturno", "Activar modo nocturno");
             _extractor = await PdfTextExtractor.OpenAsync(_book.FilePath);
             try
             {
@@ -221,6 +278,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         _ocrCancellation?.Cancel();
         _timer?.Stop();
         _selectionBar.Stop();
+        HideOptions();
         _searchPanel.Hide();
         _notesPanel.Hide();
         await _pageLoadGate.WaitAsync();
@@ -678,6 +736,8 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         if (_book == null || _pageData == null) return;
         var (offset, fraction) = await ReadPositionAsync();
         change(_preferences);
+        TextReaderChrome.SetSelected(_night, _preferences.TextNightMode,
+            "Desactivar modo nocturno", "Activar modo nocturno");
         await _database.SaveReaderPreferencesAsync(_preferences);
         _pendingOffset = offset;
         _pendingFraction = fraction;
