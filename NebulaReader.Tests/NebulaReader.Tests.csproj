@@ -83,6 +83,11 @@
     <Compile Include="..\NebulaReader\Services\TextFontCatalog.cs" Link="Core\TextFontCatalog.cs" />
     <Compile Include="..\NebulaReader\Services\OcrLanguageCatalog.cs" Link="Core\OcrLanguageCatalog.cs" />
     <Compile Include="..\NebulaReader\Services\PlayIntegrityContracts.cs" Link="Core\PlayIntegrityContracts.cs" />
+    <Compile Include="..\NebulaReader\Services\IPlayIntegrityService.cs" Link="Core\IPlayIntegrityService.cs" />
+    <Compile Include="..\NebulaReader\Services\PlayIntegrityRetryPolicy.cs" Link="Core\PlayIntegrityRetryPolicy.cs" />
+    <Compile Include="..\NebulaReader\Services\PlayIntegrityPolicyEngine.cs" Link="Core\PlayIntegrityPolicyEngine.cs" />
+    <Compile Include="..\NebulaReader\Services\PlayIntegrityVerificationCoordinator.cs" Link="Core\PlayIntegrityVerificationCoordinator.cs" />
+    <Compile Include="..\NebulaReader\Services\PlayIntegrityUiPresentation.cs" Link="Core\PlayIntegrityUiPresentation.cs" />
     <Compile Include="..\NebulaReader\Services\PdfTextExtractor.cs" Link="Core\PdfTextExtractor.cs" />
     <Compile Include="..\NebulaReader\Services\DocumentLinkHelper.cs" Link="Core\DocumentLinkHelper.cs" />
     <Compile Include="..\NebulaReader\Services\PdfPageTextMap.cs" Link="Core\PdfPageTextMap.cs" />

@@ -286,6 +286,44 @@
                 </VerticalStackLayout>
             </Border>
 
+            <Border x:Name="SecurityIntegrityPanel" Style="{StaticResource SectionPanel}"
+                    StrokeShape="RoundRectangle 20" Padding="20"
+                    IsVisible="{Binding ShowSecurityIntegritySection}">
+                <VerticalStackLayout Spacing="12">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <Label Text="SEGURIDAD E INTEGRIDAD"
+                               TextColor="{StaticResource NeonPurpleBright}"
+                               FontFamily="OpenSansSemibold" FontSize="12" CharacterSpacing="1.4"
+                               VerticalOptions="Center" />
+                        <Border Grid.Column="1" BackgroundColor="{StaticResource Surface2}"
+                                Stroke="{StaticResource SubtleBorder}" StrokeThickness="1"
+                                StrokeShape="RoundRectangle 12" Padding="10,4"
+                                VerticalOptions="Center">
+                            <Label Text="{Binding IntegrityStatusBadge}"
+                                   TextColor="{StaticResource TextPrimary}"
+                                   FontFamily="OpenSansSemibold" FontSize="11"
+                                   SemanticProperties.Description="Estado resumido de integridad" />
+                        </Border>
+                    </Grid>
+                    <Label Text="{Binding IntegrityStatusHeadline}"
+                           TextColor="{StaticResource TextPrimary}"
+                           FontFamily="OpenSansSemibold" FontSize="14" LineBreakMode="WordWrap" />
+                    <Label Text="{Binding IntegrityStatusDetail}"
+                           TextColor="{StaticResource TextSecondary}"
+                           FontSize="13" LineBreakMode="WordWrap" />
+                    <Label Text="{Binding IntegrityLastVerifiedLabel}"
+                           TextColor="{StaticResource TextMuted}"
+                           FontSize="12" LineBreakMode="WordWrap" />
+                    <Button Text="{Binding IntegrityRevalidateButtonText}"
+                            ImageSource="nebula_refresh.png" ContentLayout="Left,8"
+                            MinimumHeightRequest="48"
+                            HorizontalOptions="Start"
+                            IsEnabled="{Binding CanRevalidateIntegrity}"
+                            Clicked="OnRevalidateIntegrityClicked"
+                            SemanticProperties.Description="Revalidar manualmente la seguridad e integridad con Google Play" />
+                </VerticalStackLayout>
+            </Border>
+
             <Border x:Name="CachePanel" Style="{StaticResource SectionPanel}"
                     StrokeShape="RoundRectangle 20" Padding="20">
                 <VerticalStackLayout Spacing="12">

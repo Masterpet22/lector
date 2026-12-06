@@ -19,6 +19,34 @@ public partial class SettingsViewModel : BaseViewModel
     private readonly ILibraryService _libraryService;
     private readonly IOnlineTagSettings _onlineTagSettings;
     private readonly LibrarySyncService _librarySyncService;
+    private readonly IPlayIntegrityService _playIntegrityService;
+    private readonly IPlayIntegrityCoordinator _playIntegrityCoordinator;
+    private readonly IPlayIntegrityRemediationFlow _playIntegrityRemediationFlow;
+
+    public bool ShowSecurityIntegritySection => OperatingSystem.IsAndroid();
+
+    [ObservableProperty]
+    public partial string IntegrityStatusBadge { get; set; } = "Pendiente";
+
+    [ObservableProperty]
+    public partial string IntegrityStatusHeadline { get; set; } = "Verificación pendiente";
+
+    [ObservableProperty]
+    public partial string IntegrityStatusDetail { get; set; } =
+        "Comprueba el estado de protección de Google Play sin afectar tu lectura local.";
+
+    [ObservableProperty]
+    public partial string IntegrityLastVerifiedLabel { get; set; } = "Última verificación: sin registro";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRevalidateIntegrity))]
+    [NotifyPropertyChangedFor(nameof(IntegrityRevalidateButtonText))]
+    public partial bool IsRevalidatingIntegrity { get; set; }
+
+    public bool CanRevalidateIntegrity => !IsRevalidatingIntegrity;
+
+    public string IntegrityRevalidateButtonText =>
+        IsRevalidatingIntegrity ? "Verificando..." : "Revalidar ahora";
 
     public IReadOnlyList<TagLanguageOption> TagLanguageOptions => TagLanguages.Options;
 
@@ -150,9 +178,15 @@ public partial class SettingsViewModel : BaseViewModel
     public SettingsViewModel(IReaderSettingsService settingsService, IFullScreenService fullScreenService,
         IImportedFolderStore importedFolderStore, IPageCacheService pageCacheService,
         ILibraryService libraryService, IOnlineTagSettings onlineTagSettings,
-        LibrarySyncService librarySyncService)
+        LibrarySyncService librarySyncService,
+        IPlayIntegrityService playIntegrityService,
+        IPlayIntegrityCoordinator playIntegrityCoordinator,
+        IPlayIntegrityRemediationFlow playIntegrityRemediationFlow)
     {
         _librarySyncService = librarySyncService;
+        _playIntegrityService = playIntegrityService;
+        _playIntegrityCoordinator = playIntegrityCoordinator;
+        _playIntegrityRemediationFlow = playIntegrityRemediationFlow;
         _onlineTagSettings = onlineTagSettings;
         SelectedTagLanguage = TagLanguages.Options.First(option => option.Code == _onlineTagSettings.Language);
         _settingsService = settingsService;
@@ -205,6 +239,67 @@ public partial class SettingsViewModel : BaseViewModel
         {
             OnlineKeysStatus = $"No se pudieron cargar las claves: {ex.Message}";
         }
+    }
+
+    public async Task LoadIntegrityStatusAsync()
+    {
+        if (!ShowSecurityIntegritySection) return;
+        try
+        {
+            var isTestChannel = _playIntegrityService.Configuration.ShouldBypassForPackage(AppInfo.Current.PackageName);
+            var cached = await _playIntegrityCoordinator.GetCachedEvaluationAsync();
+            var summary = PlayIntegrityUiPresentation.BuildSettingsSummary(
+                cachedEval: cached,
+                latestResult: null,
+                isTestChannel: isTestChannel,
+                nowUtc: DateTimeOffset.UtcNow);
+            ApplyIntegritySummary(summary);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Write("PlayIntegrity: no se pudo cargar el resumen en Configuración", ex);
+        }
+    }
+
+    public async Task RevalidateIntegrityAsync(Page? ownerPage)
+    {
+        if (!ShowSecurityIntegritySection || IsRevalidatingIntegrity) return;
+        IsRevalidatingIntegrity = true;
+        try
+        {
+            var isTestChannel = _playIntegrityService.Configuration.ShouldBypassForPackage(AppInfo.Current.PackageName);
+            var liveResult = await _playIntegrityRemediationFlow.EnsureScopeWithRemediationAsync(
+                ownerPage,
+                PlayIntegrityProtectedScope.OnlineMetadata,
+                "settings-manual-revalidate",
+                forceRefresh: true);
+            var cached = await _playIntegrityCoordinator.GetCachedEvaluationAsync();
+            var summary = PlayIntegrityUiPresentation.BuildSettingsSummary(
+                cachedEval: cached,
+                latestResult: liveResult,
+                isTestChannel: isTestChannel,
+                nowUtc: DateTimeOffset.UtcNow);
+            ApplyIntegritySummary(summary);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Write("PlayIntegrity: error en revalidación manual desde Configuración", ex);
+            IntegrityStatusBadge = "Aviso";
+            IntegrityStatusHeadline = "No se pudo completar la verificación";
+            IntegrityStatusDetail = "Revisa tu conexión a internet e inténtalo de nuevo. Tu lectura local sigue disponible.";
+        }
+        finally
+        {
+            IsRevalidatingIntegrity = false;
+        }
+    }
+
+    private void ApplyIntegritySummary(PlayIntegritySettingsSummary summary)
+    {
+        IntegrityStatusBadge = summary.BadgeText;
+        IntegrityStatusHeadline = summary.StatusHeadline;
+        IntegrityStatusDetail = summary.StatusDetail;
+        IntegrityLastVerifiedLabel = summary.LastVerifiedLabel;
     }
 
     [RelayCommand]

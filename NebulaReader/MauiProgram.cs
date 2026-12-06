@@ -65,6 +65,20 @@ public static class MauiProgram
         builder.Services.AddSingleton<IReaderSettingsService, ReaderSettingsService>();
         builder.Services.AddSingleton<IOrientationService, OrientationService>();
         builder.Services.AddSingleton<IFullScreenService, FullScreenService>();
+        builder.Services.AddSingleton(PlayIntegrityConfig.Default);
+        builder.Services.AddSingleton<IPlayIntegrityService, PlayIntegrityService>();
+        builder.Services.AddSingleton<IPlayIntegrityCacheStore, SecureStoragePlayIntegrityCacheStore>();
+        builder.Services.AddSingleton<IPlayIntegrityConnectivity, MauiPlayIntegrityConnectivity>();
+        builder.Services.AddSingleton<IPlayIntegrityBackendClient, PlayIntegrityBackendClient>();
+        builder.Services.AddSingleton<IPlayIntegrityCoordinator>(sp => new PlayIntegrityCoordinator(
+            sp.GetRequiredService<IPlayIntegrityService>(),
+            sp.GetRequiredService<IPlayIntegrityBackendClient>(),
+            sp.GetRequiredService<IPlayIntegrityCacheStore>(),
+            sp.GetRequiredService<IPlayIntegrityConnectivity>(),
+            appVersionProvider: () => $"{AppInfo.Current.VersionString}+{AppInfo.Current.BuildString}",
+            deviceIdProvider: PlayIntegrityBackendClient.GetOrCreateAnonymousInstallId,
+            log: DiagnosticLog.Write));
+        builder.Services.AddSingleton<IPlayIntegrityRemediationFlow, PlayIntegrityRemediationFlow>();
 
         // ViewModels (Transient)
         builder.Services.AddTransient<LibraryViewModel>();

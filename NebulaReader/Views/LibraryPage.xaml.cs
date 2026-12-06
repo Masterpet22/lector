@@ -41,6 +41,7 @@ public partial class LibraryPage : ContentPage
     private int _selectionAnchorIndex = -1;
     private int _keyboardIndex = -1;
     private readonly ExternalDocumentOpenService _externalDocuments;
+    private readonly IPlayIntegrityRemediationFlow _integrityRemediation;
 #if WINDOWS
     private Microsoft.UI.Xaml.UIElement? _selectionWindowRoot;
     private Microsoft.UI.Xaml.Input.Pointer? _selectionNativePointer;
@@ -51,9 +52,13 @@ public partial class LibraryPage : ContentPage
 
     public LibraryViewModel ViewModel { get; }
 
-    public LibraryPage(LibraryViewModel viewModel, ExternalDocumentOpenService externalDocuments)
+    public LibraryPage(
+        LibraryViewModel viewModel,
+        ExternalDocumentOpenService externalDocuments,
+        IPlayIntegrityRemediationFlow integrityRemediation)
     {
         _externalDocuments = externalDocuments;
+        _integrityRemediation = integrityRemediation;
         ViewModel = viewModel;
         InitializeComponent();
 #if ANDROID
@@ -1595,6 +1600,14 @@ public partial class LibraryPage : ContentPage
         IReadOnlyList<OnlineTagSource>? availableSources = null, CancellationToken ct = default, string? batchContext = null)
     {
         if (targetBooks.Count == 0) return false;
+
+        var integrityCheck = await _integrityRemediation.EnsureScopeWithRemediationAsync(
+            this,
+            PlayIntegrityProtectedScope.OnlineMetadata,
+            "online-tags-download",
+            cancellationToken: ct);
+        if (!integrityCheck.IsScopeAllowed)
+            return false;
         var targetLabel = targetBooks.Count > 1
             ? $"{displayTitle} ({targetBooks.Count} tomos)"
             : displayTitle;

@@ -133,3 +133,37 @@ Cuando varias señales reportan riesgo simultáneamente, el motor de políticas 
    - No está publicado en Google Play; por ello usa un proveedor explícito de desarrollo/pruebas que nunca bloquea la instalación local ni altera `app.nebulareader.mobile`.
 3. **Windows (`net10.0-windows10.0.19041.0`):**
    - `IPlayIntegrityService` retorna estado `NotApplicable` con decisión `Allow`, manteniendo el código compartido idéntico sin dependencias de Android.
+
+---
+
+## 5. Lista de verificación en pista de pruebas internas (Fase 6)
+
+1. **Firmar el AAB oficial `2.1.5` (`ApplicationVersion = 10`)** con el keystore de subida fuera del repositorio siguiendo exactamente el bloque **AAB oficial para Google Play** de `REGLAS_DE_COMPILACION.md`, y subirlo a **Google Play Console → Probar y publicar → Pruebas → Pruebas internas**.
+2. **Configurar respuestas personalizadas de Play Integrity** en Google Play Console → **Protegido con Play → API de Play Integrity → Configuración → Pruebas** añadiendo tu cuenta de Gmail de pruebas.
+3. **Instalar/actualizar `app.nebulareader.mobile` v10 desde el enlace de pruebas internas en el teléfono** (sin desinstalar ni mezclar con `app.nebulareader.pruebas`) y validar desde **Configuración → Seguridad e integridad → Revalidar ahora** y al descargar etiquetas los **7 escenarios**:
+   1. **Licencia:** `LICENSED` (insignia *Verificado*) vs. `UNLICENSED` (abre diálogo nativo `GET_LICENSED`; al cancelar ofrece *Reintentar*, *Abrir Google Play* y *Continuar lectura local*).
+   2. **Integridad de app:** `PLAY_RECOGNIZED` vs. `UNRECOGNIZED_VERSION` (aviso *Instalación no verificada* con enlace a Google Play y lectura local intacta).
+   3. **Integridad de dispositivo:** `MEETS_DEVICE_INTEGRITY` vs. vacío (aviso *Dispositivo no certificado* sin bloquear libros locales).
+   4. **Integridad virtual:** `MEETS_VIRTUAL_INTEGRITY` (insignia *Verificado* sin falso positivo).
+   5. **Actividad reciente:** `LEVEL_1` vs. `LEVEL_4` (aviso *Límite temporal de actividad*).
+   6. **Play Protect:** `NO_ISSUES` vs. `HIGH_RISK` (aviso *Amenaza detectada por Play Protect* con acceso a Google Play).
+   7. **Riesgo de acceso a apps:** vacío vs. `UNKNOWN_CAPTURING` (abre diálogo nativo `CLOSE_UNKNOWN_ACCESS_RISK` y revalida al completarlo).
+4. **Lectura sin conexión y convivencia:** activar modo avión tras una verificación válida y abrir PDF/EPUB/CBZ locales sin errores; confirmar con `adb shell pm path` la convivencia simultánea de `app.nebulareader.mobile` y `app.nebulareader.pruebas`.
+5. **Confirmar tráfico en Play Console:** verificar en **Protegido con Play → API de Play Integrity** que se registren solicitudes reales en los **7 de 7 servicios activos** antes de promover `2.1.5` (v10) a producción.
+
+---
+
+## 6. Verificaciones de dispositivos de la ficha de Play Store (`store-listing-device-checks`)
+
+Configuración **activada en Google Play Console** (`.../app-integrity/store-listing-device-checks`) durante las **Fases 1 y 2** de **«Evita instalaciones en dispositivos riesgosos»** (costo **\$0**):
+
+- **Estado actual en Play Console:** **Activado (`✓`)** — *Verificaciones de dispositivos de la ficha de Play Store activadas* (**Protección de Play Store: `7 de 7 servicios activos`, 100 %**, junto con **Protección automática: `1 de 1`** y **API de Play Integrity: `7 de 7`**).
+- **Condiciones aceptadas:** *Condiciones del Servicio del catálogo de dispositivos* (sin costo ni facturación).
+- **Control activo en Play Console:** interruptor único binario **«Habilitar las verificaciones de dispositivos para fichas de Play Store»** en estado **Activado (`MEETS_DEVICE_INTEGRITY`)** (sin subopciones adicionales):
+  1. **Desactivado (sin verificaciones):** ficha visible para todos los dispositivos admitidos, incluidos dispositivos rooteados, ROMs no certificadas y emuladores.
+  2. **Activado (`MEETS_DEVICE_INTEGRITY` — nivel elegido):** la ficha de Play Store solo es visible e instalable en dispositivos Android certificados por Google Play que pasan `MEETS_DEVICE_INTEGRITY`.
+- **Justificación de impacto y alcance:**
+  - Google Play aplica **integridad del dispositivo (`MEETS_DEVICE_INTEGRITY`)** y **no** `MEETS_STRONG_INTEGRITY`, por lo que **no excluye** teléfonos o tabletas Android legítimos certificados aunque tengan más de un año sin parches de seguridad del fabricante.
+  - Bloquea descubrimiento e instalación desde Play Store en dispositivos rooteados, manipulados, no certificados o emuladores genéricos, complementando la **Protección automática (`1 de 1`)** y la **API de Play Integrity (`7 de 7`)** ya configuradas.
+  - **Instalaciones nuevas vs. usuarios existentes:** las instalaciones nuevas desde Play Store requieren `MEETS_DEVICE_INTEGRITY`. Si un usuario existente deja de cumplir `MEETS_DEVICE_INTEGRITY` tras haber instalado la app, Nebula Reader mantiene intacta su lectura local sin conexión (`AllowLocalReading = true`) y aplica las reglas graduales de la sección 3.3 (`MEETS_BASIC_INTEGRITY` → `Warn`; sin integridad → `Restrict` solo en funciones en línea).
+  - **Entornos virtuales (`MEETS_VIRTUAL_INTEGRITY`) y canales locales:** la política en tiempo de ejecución reconoce `MEETS_VIRTUAL_INTEGRITY` sin falsos positivos; Windows (`net10.0-windows10.0.19041.0`) y el canal de pruebas local (`app.nebulareader.pruebas`) no se ven afectados.

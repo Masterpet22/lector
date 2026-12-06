@@ -1,133 +1,105 @@
-# Plan de desarrollo · Protección con Google Play Integrity (7 servicios)
+# Plan de desarrollo · Verificaciones de dispositivos en Play Store y cierre previo a publicación
 
-**Estado general:** fases 1 y 2 completadas; fases 3 a 6 pendientes. Objetivo: activar e integrar en Nebula Reader (`app.nebulareader.mobile`, Android) los **7 servicios de la API de Play Integrity** mostrados en Google Play Console (*Protegido con Play*), manteniendo intacta la lectura local sin conexión, el canal de pruebas local (`app.nebulareader.pruebas` según `REGLAS_DE_COMPILACION.md`), costo operativo de \$0 y la compilación de Windows (`net10.0-windows10.0.19041.0`).
+**Estado general:** fases 1 a 3 completadas; fase 4 (firma oficial, pista de pruebas internas y validación física) pendiente (costo operativo **\$0**, sin facturación ni tarjeta).
+**Base ya completada (retirada de este plan):** los 7 servicios de la API de Play Integrity, el backend gratuito en Cloudflare Workers (`https://nebula-play-integrity.zerickdevs.workers.dev`), el SDK Android (`Xamarin.Google.Android.Play.Integrity` 1.6.0.4 + R8), el motor de políticas `ES256` con gracia offline de 7 días y los diálogos de remediación/UI en `SettingsPage` y `LibraryPage` ya están implementados y verificados en la versión `2.1.5` (`ApplicationVersion = 10`, **246/246** pruebas `.NET`, **12/12** pruebas backend, `0` advertencias y `0` errores).
 
-## Alcance: los 7 servicios a habilitar y evaluar
+## Objetivo
 
-| # | Amenaza en Play Console | Servicio / Señal de Play Integrity | Campo del veredicto |
-| --- | --- | --- | --- |
-| 1 | Detecta accesos no autorizados | Verificaciones de licencias de Play | `accountDetails.appLicensingVerdict` (`LICENSED`, `UNLICENSED`, `UNEVALUATED`) |
-| 2 | Detecta la manipulación de apps | Verificaciones de integridad de apps | `appIntegrity.appRecognitionVerdict` (`PLAY_RECOGNIZED`, `UNRECOGNIZED_VERSION`), `packageName`, `certificateSha256Digest`, `versionCode` |
-| 3 | Detecta dispositivos riesgosos | Verificaciones de integridad de dispositivos | `deviceIntegrity.deviceRecognitionVerdict` (`MEETS_BASIC_INTEGRITY`, `MEETS_DEVICE_INTEGRITY`, `MEETS_STRONG_INTEGRITY`) |
-| 4 | Detecta Play Games para PC | Verificaciones de integridad virtual | `deviceIntegrity.deviceRecognitionVerdict` (`MEETS_VIRTUAL_INTEGRITY`) |
-| 5 | Detecta dispositivos hiperactivos | Actividad reciente del dispositivo | `deviceIntegrity.recentDeviceActivity.deviceActivityLevel` (`LEVEL_1`–`LEVEL_4`, `UNEVALUATED`) |
-| 6 | Detecta malware conocido | Estado de Play Protect | `environmentDetails.playProtectVerdict` (`NO_ISSUES`, `NO_DATA`, `POSSIBLE_RISK`, `MEDIUM_RISK`, `HIGH_RISK`) |
-| 7 | Detecta apps con permisos riesgosos | Riesgo de acceso a apps | `environmentDetails.appAccessRiskVerdict.appsDetected` (`KNOWN_*`, `UNKNOWN_*`: captura, superposición, control) |
+1. Activar y alinear **«Evita instalaciones en dispositivos riesgosos»** (*Verificaciones de dispositivos de la ficha de Play Store*) en Google Play Console → *Protegido con Play* sin perjudicar el alcance legítimo de Nebula Reader ni la lectura local sin conexión.
+2. Completar el único bloque pendiente heredado antes de publicar en producción: firma del AAB oficial `2.1.5` (v10), pruebas internas en Play Console y validación física de los 7 escenarios de Play Integrity.
 
-## Principios y restricciones técnicas
+## Principios y restricciones
 
-- **Descifrado exclusivo en servidor:** los tokens de Play Integrity nunca se descifran ni se validan en el cliente Android. Ninguna clave privada ni cuenta de servicio de Google Cloud debe incluirse en el repositorio ni en el APK/AAB.
-- **Compatibilidad con lectura sin conexión:** al ser Nebula Reader un lector local de PDF, EPUB y CBZ/CBR, una verificación válida emitida por el servidor se almacenará firmada con una ventana de gracia offline acotada para no bloquear la lectura local sin internet; los flujos de riesgo o vencimiento solicitarán reconexión/verificación.
-- **Convivencia de canales y plataformas:** la integración del SDK aplica solo a `net10.0-android`. Windows y el canal local `app.nebulareader.pruebas` conservarán implementaciones seguras que no bloqueen el desarrollo ni alteren `app.nebulareader.mobile`.
+- **Costo \$0:** toda la configuración en Google Play Console es gratuita y no requiere cuenta de facturación.
+- **Equilibrio entre seguridad y alcance real:** no elegir filtros excesivamente restrictivos (p. ej. `MEETS_STRONG_INTEGRITY`) sin confirmar antes cuántos dispositivos Android legítimos con más de 1 año sin parches quedarían excluidos de ver o actualizar Nebula Reader.
+- **Lectura local y canales intactos:** las verificaciones de la ficha de Play Store solo aplican a la distribución oficial (`app.nebulareader.mobile`); nunca borran datos locales ni afectan Windows (`net10.0-windows10.0.19041.0`) ni el canal local de pruebas (`app.nebulareader.pruebas` según `REGLAS_DE_COMPILACION.md`).
 
-## Fase 1 · Configuración en Google Cloud, Play Console y matriz de políticas
+---
+
+## Fase 1 · Análisis de impacto y elección del nivel de verificación de dispositivos
 
 **Estado:** completada.
 
-- Vincular la aplicación `app.nebulareader.mobile` en Google Play Console (*Protegido con Play* → *API de Play Integrity*) con un proyecto de Google Cloud, anotando el `cloudProjectNumber` y habilitando la **Google Play Integrity API**.
-- Activar en Play Console → *Configuración de respuestas* las **7 señales** (incluidas las opcionales *opt-in*): licencias de Play, integridad de apps, integridad de dispositivos, integridad virtual (`MEETS_VIRTUAL_INTEGRITY`), actividad reciente del dispositivo, estado de Play Protect y riesgo de acceso a apps.
-- Crear en Google Cloud una cuenta de servicio mínima dedicada al descifrado de tokens (sin incluir el JSON de credenciales en Git) y registrar la huella SHA-256 del certificado de firma de Google Play para la validación estricta de `appIntegrity`.
-- Documentar la matriz de decisiones para cada una de las 7 señales: qué veredictos permiten uso normal, cuáles muestran advertencia/remediación guiada y cuáles restringen acciones sensibles (descarga de metadatos en línea, respaldo/importación, apertura protegida), junto con la duración de la ventana de gracia sin conexión.
+- Abrir en Google Play Console → **Protegido con Play** → **Evita instalaciones en dispositivos riesgosos** → **Administrar verificaciones**.
+- Revisar los niveles disponibles que ofrece Google Play Console y las métricas reales de impacto en dispositivos/usuarios activos de Nebula Reader:
+  - **Solo integridad básica (`MEETS_BASIC_INTEGRITY`):** bloquea emuladores no certificados y dispositivos claramente comprometidos, con mínimo impacto en dispositivos legítimos antiguos.
+  - **Integridad de dispositivo (`MEETS_DEVICE_INTEGRITY`, opción equilibrada recomendada):** restringe nuevas instalaciones en Play Store a dispositivos Android certificados por Google Play (y conserva compatibilidad con Google Play Games para PC si la opción está disponible).
+  - **Integridad sólida (`MEETS_STRONG_INTEGRITY`):** evaluar solo si el impacto en usuarios legítimos es mínimo (suele excluir dispositivos certificados cuyo parche de seguridad tiene más de 1 año).
+- Documentar el nivel elegido, la justificación y el comportamiento esperado para instalaciones nuevas vs. usuarios existentes en `PLAY_INTEGRITY_POLITICA.md`.
 
-**Criterio de aceptación.** Play Console muestra los **7 servicios configurados** en *API de Play Integrity*, el proyecto de Google Cloud responde al endpoint de descifrado con la cuenta de servicio y la matriz de políticas cubre todos los valores posibles de las 7 señales (incluido `UNEVALUATED` y sin conexión).
+**Criterio de aceptación.** Queda documentado en `PLAY_INTEGRITY_POLITICA.md` el nivel exacto seleccionado con su impacto estimado en dispositivos activos y su compatibilidad con dispositivos antiguos y Google Play Games para PC.
 
 **Registro de validación (Fase 1).**
-- **Google Cloud (costo \$0, sin cuenta de facturación ni tarjeta):** creado proyecto `Nebula Reader Integrity` (`projectId`: `nebula-reader-integrity`, `cloudProjectNumber`: `551098882515`), habilitada `playintegrity.googleapis.com` (`10,000` solicitudes/día gratis) y creada la cuenta de servicio mínima `nebula-play-integrity-verifier@nebula-reader-integrity.iam.gserviceaccount.com` (sin claves privadas descargadas ni expuestas todavía).
-- **Google Play Console (`app.nebulareader.mobile`):** vinculado el proyecto `551098882515`, estado subido a **Protección alta** y **7 de 7 servicios activos (100%)** (licencias de Play, integridad de apps, integridad de dispositivos `BASIC/DEVICE/STRONG`, integridad virtual `MEETS_VIRTUAL_INTEGRITY`, actividad reciente del dispositivo, estado de Play Protect y riesgo de acceso a apps).
-- **Firmas oficiales registradas:** registrados en `PLAY_INTEGRITY_POLITICA.md` los digests SHA-256 hex y Base64Url de la clave de firma activa clásica (`o1QyzDF0tMMoYiHq0y6i0Dx6WstwBvRZ6aeUG2oD3Rg`), poscuántica beta (`GpgQ9ItPIfakXCoHfTzdY_iwIa-NcCRPb68tTU4u2lw`) y clave anterior de transición (`FTqXHL_advc-pF24QhkbPEEo3AmfGxmzCYAx6cM-64s`).
-- **Repositorio y pruebas:** actualizados `PLAY_INTEGRITY_POLITICA.md`, `NebulaReader/Services/PlayIntegrityContracts.cs` (`OfficialCloudProjectNumber = 551098882515`), `.gitignore` y `NebulaReader.Tests/PlayIntegrityContractsTests.cs` (**222/222** pruebas unitarias correctas).
-- **Nota para Fase 2:** el archivo JSON de la cuenta de servicio se generará de forma segura directamente para configurar el secreto del backend gratuito (\$0 en Cloudflare Workers) en la Fase 2, sin guardarlo nunca en Git.
+- Inspeccionada directamente en Google Play Console la página `app-integrity/store-listing-device-checks` (*Verificaciones de dispositivos de la ficha de Play Store*, solo lectura, sin guardar cambios).
+- Confirmado que Play Console ofrece un interruptor único binario (**`Habilitar las verificaciones de dispositivos para fichas de Play Store`**) basado en **`MEETS_DEVICE_INTEGRITY`** (no exige `MEETS_STRONG_INTEGRITY`, evitando excluir dispositivos Android legítimos antiguos) y no muestra métricas numéricas previas en esa pantalla.
+- Identificado el prerrequisito gratuito previo para la Fase 2: aceptar las **Condiciones del Servicio del catálogo de dispositivos** (*Revisar las Condiciones del Servicio* → *Aceptar*) para habilitar el interruptor.
+- Documentada la decisión completa (instalaciones nuevas, usuarios existentes, lectura sin conexión, `MEETS_VIRTUAL_INTEGRITY` y canales locales) en `PLAY_INTEGRITY_POLITICA.md` §6.
 
-## Fase 2 · Backend de descifrado y evaluación de los 7 veredictos
+---
+
+## Fase 2 · Activación en Google Play Console (costo \$0)
 
 **Estado:** completada.
 
-- Crear un servicio backend mínimo (p. ej. Cloud Run / Cloud Functions / ASP.NET Core Minimal API en una carpeta o repositorio dedicado fuera del binario del cliente) con endpoint HTTPS `POST /v1/integrity/verify` que reciba `{ token, requestHash, appVersion, channel }`.
-- Invocar `playintegrity.googleapis.com/v1/app.nebulareader.mobile:decodeIntegrityToken` usando la cuenta de servicio de Google Cloud y validar obligatoriamente `requestDetails`: coincidencia exacta de `requestPackageName == "app.nebulareader.mobile"`, coincidencia exacta de `requestHash` y frescura de `timestampMillis` (p. ej. ≤ 2 minutos).
-- Evaluar de forma explícita y auditable las **7 señales** del `tokenPayloadExternal`:
-  1. `accountDetails.appLicensingVerdict` (acceso no autorizado / licencia).
-  2. `appIntegrity` (`PLAY_RECOGNIZED`, paquete, versión y `certificateSha256Digest` contra la clave de firma de Play).
-  3. `deviceIntegrity.deviceRecognitionVerdict` (dispositivos riesgosos).
-  4. `deviceIntegrity.deviceRecognitionVerdict` (`MEETS_VIRTUAL_INTEGRITY` para Play Games para PC).
-  5. `deviceIntegrity.recentDeviceActivity.deviceActivityLevel` (dispositivos hiperactivos / abuso).
-  6. `environmentDetails.playProtectVerdict` (malware conocido).
-  7. `environmentDetails.appAccessRiskVerdict` (apps con permisos de captura, superposición o control).
-- Devolver un veredicto estructurado (acción recomendada: `Allow`, `Warn`, `Remediate`, `Restrict`; lista de señales activadas; código de diálogo de remediación cuando aplique; expiración de gracia offline `validUntilUtc`) firmado con HMAC/ECDSA del servidor (verificable en el cliente con clave pública embebida para evitar manipulación local del caché) y limitar abusos mediante cuota/rate-limit por IP y dispositivo.
+- Aceptar en Google Play Console → **Protegido con Play → Administrar verificaciones** el prerrequisito gratuito **Condiciones del Servicio del catálogo de dispositivos** (*Revisar las Condiciones del Servicio* → *Aceptar*).
+- Activar y guardar el interruptor **Habilitar las verificaciones de dispositivos para fichas de Play Store** (`MEETS_DEVICE_INTEGRITY`) para `app.nebulareader.mobile`.
+- Verificar que no se excluyan indebidamente arquitecturas ni factores de forma soportados (teléfonos, tabletas y Play Games para PC si aplica).
+- Comprobar en la pantalla principal de **Protegido con Play** que el renglón **Evita instalaciones en dispositivos riesgosos** pase de *Verificaciones de dispositivos de la ficha de Play Store desactivadas* (`×`) a estado **activo (`✓`)**, manteniendo el resto de protecciones de la pantalla en verde.
 
-**Criterio de aceptación.** El backend descifra tokens reales y de prueba de Play Integrity, rechaza tokens expirados, reutilizados o con `requestHash`/paquete/certificado inválidos, y devuelve respuestas deterministas para las 7 señales sin filtrar el payload bruto sensible ni credenciales.
+**Criterio de aceptación.** Google Play Console muestra activas las verificaciones de dispositivos de la ficha de Play Store para `app.nebulareader.mobile` con costo \$0 y sin alertas inesperadas en el catálogo de dispositivos.
 
 **Registro de validación (Fase 2).**
-- **Backend implementado y desplegado en producción (costo \$0, sin tarjeta, cero dependencias externas, fuera del binario de MAUI):**
-  - Código fuente en `backend/play-integrity-worker/` (`wrangler.toml`, `src/index.mjs`, `src/googleClient.mjs`, `src/policy.mjs`, `src/crypto.mjs`, `src/guards.mjs`, `scripts/generate-signing-keys.mjs` y `README.md`).
-  - Worker desplegado en **Cloudflare Workers Free**: `https://nebula-play-integrity.zerickdevs.workers.dev` (`GET /health`, `POST /v1/integrity/verify`).
-  - **Cloudflare Workers KV (plan gratuito \$0):** enlazado namespace `INTEGRITY_STATE_KV` (`752f4fdf4c014f6b92b59776e6cc56d3`) para anti-replay y rate limiting consistentes entre nodos de borde.
-  - **Secretos cifrados en Cloudflare (nunca en Git ni en el APK/AAB):** cargados `GOOGLE_SERVICE_ACCOUNT_JSON` (clave ID `2f445f48a60b...` de `nebula-play-integrity-verifier@nebula-reader-integrity.iam.gserviceaccount.com`) y `VERDICT_SIGNING_PRIVATE_KEY_JWK` (`ECDSA P-256`). Clave **pública** SPKI Base64 registrada en `PLAY_INTEGRITY_POLITICA.md` y `NebulaReader/Services/PlayIntegrityContracts.cs` (`IsReadyForLiveVerification == true`).
-- **Validación en vivo contra producción:**
-  - `GET https://nebula-play-integrity.zerickdevs.workers.dev/health` → `200 OK` con `configured: { googleCredentials: true, verdictSigningKey: true, kvBacking: true }`.
-  - `POST https://nebula-play-integrity.zerickdevs.workers.dev/v1/integrity/verify` (1.ª solicitud con token inválido de prueba) → `400 INVALID_INTEGRITY_TOKEN` (confirma autenticación OAuth2 `RS256` real contra Google Cloud y respuesta real de `playintegrity.googleapis.com:decodeIntegrityToken` sin filtrar detalles internos).
-  - `POST https://nebula-play-integrity.zerickdevs.workers.dev/v1/integrity/verify` (2.ª solicitud reutilizando el mismo token) → `409 TOKEN_REPLAYED` (confirma anti-replay global sobre KV en producción).
-- **Pruebas automatizadas ejecutadas:**
-  - `node --test backend/play-integrity-worker/test/worker.test.mjs`: **12/12** pruebas correctas.
-  - `dotnet test NebulaReader.Tests/NebulaReader.Tests.csproj --no-restore`: **222/222** pruebas correctas (incluyendo importación real de la clave pública SPKI `ECDsa` P-256 en .NET 10).
+- Aceptadas las **Condiciones del Servicio del catálogo de dispositivos** (\$0) y activado/guardado (*Se guardaron los cambios*) el interruptor único **Habilitar las verificaciones de dispositivos para fichas de Play Store** (`MEETS_DEVICE_INTEGRITY`, sin subopciones restrictivas como `MEETS_STRONG_INTEGRITY`).
+- Verificado en **Protegido con Play**:
+  - **Evita instalaciones en dispositivos riesgosos:** `✓ Verificaciones de dispositivos de la ficha de Play Store activadas`.
+  - **Protección de Play Store:** **`7 de 7 servicios activos` (100 %)**.
+  - **Protección automática:** **`1 de 1 servicio activo` (100 %)**.
+  - **API de Play Integrity:** **`7 de 7 servicios activos` (100 %)**.
+- Actualizado `PLAY_INTEGRITY_POLITICA.md` §6 con el estado activo confirmado.
 
-## Fase 3 · Integración del SDK de Play Integrity en Android (.NET MAUI + R8)
+---
 
-**Estado:** pendiente.
+## Fase 3 · Alineación de la política interna de Nebula Reader y pruebas automatizadas
 
-- Añadir la dependencia `Xamarin.Google.Android.Play.Integrity` en `NebulaReader/NebulaReader.csproj` condicionada exclusivamente a `net10.0-android` (sin afectar Windows).
-- Definir las interfaces compartidas `IPlayIntegrityService`, `PlayIntegrityRequest` y `PlayIntegrityEvaluation` en `NebulaReader/Services/` con:
-  - Implementación Android (`Platforms/Android/PlayIntegrityService.Android.cs`) usando la **API estándar de Play Integrity** (`IntegrityManagerFactory.CreateStandard`, `PrepareIntegrityToken` al iniciar la app para precalentamiento de baja latencia, y `Request` con `requestHash` SHA-256 por operación).
-  - Implementación no operativa/informativa para Windows (`Platforms/Windows/PlayIntegrityService.Windows.cs`) y modo explícito de desarrollo/pruebas para `app.nebulareader.pruebas` para no romper compilaciones ni pruebas locales.
-- Implementar manejo robusto de errores del SDK (`StandardIntegrityErrorCode`: red no disponible, Play Store desactualizada, Play Services ausente, `TOO_MANY_REQUESTS`, token expirado que requiere re-preparar el proveedor) con reintento exponencial acotado y registro en `DiagnosticLog`.
-- Revisar y añadir las reglas necesarias en `NebulaReader/Platforms/Android/proguard.cfg` para asegurar que R8/trimming en Release conserve las clases, callbacks y bindings JNI del SDK de Play Integrity.
+**Estado:** completada.
 
-**Criterio de aceptación.** `NebulaReader` compila con `0` advertencias y `0` errores en Windows, en APK Release R8 de pruebas (`app.nebulareader.pruebas`) y en AAB oficial (`app.nebulareader.mobile`); el precalentamiento no bloquea el arranque ni retrasa la apertura de libros.
+- Confirmar la coherencia entre el filtro activo en la ficha de Play Store y la evaluación en tiempo de ejecución tanto en el backend (`backend/play-integrity-worker/src/policy.mjs`) como en el cliente (`NebulaReader/Services/PlayIntegrityPolicyEngine.cs` y `NebulaReader/Services/PlayIntegrityUiPresentation.cs`):
+  - Si un usuario ya tenía instalada la app antes de activar el filtro y su dispositivo deja de cumplir el nivel elegido, la app debe **preservar siempre la lectura local sin conexión** y mostrar un aviso claro sin bloquear sus documentos locales.
+  - Confirmar que el nivel de advertencia/restricción para `MEETS_BASIC_INTEGRITY` frente a `MEETS_DEVICE_INTEGRITY` y `MEETS_VIRTUAL_INTEGRITY` coincide exactamente con lo configurado en Play Console.
+- Actualizar o añadir pruebas unitarias en `NebulaReader.Tests` y `backend/play-integrity-worker/test/worker.test.mjs` si se ajusta alguna regla o mensaje, verificando `0` advertencias y `0` errores en pruebas y compilaciones.
 
-## Fase 4 · Motor de políticas de las 7 señales y modo sin conexión
+**Criterio de aceptación.** Las reglas del backend, del cliente y de `PLAY_INTEGRITY_POLITICA.md` coinciden exactamente con el nivel activado en Play Console, y todas las pruebas unitarias (`.NET` y Node) pasan sin errores.
 
-**Estado:** pendiente.
+**Registro de validación (Fase 3).**
+- **Auditoría de paridad 1:1 con el filtro `MEETS_DEVICE_INTEGRITY` de Play Store:** confirmada coincidencia exacta entre `backend/play-integrity-worker/src/policy.mjs`, `NebulaReader/Services/PlayIntegrityPolicyEngine.cs` y `PLAY_INTEGRITY_POLITICA.md` (`MEETS_STRONG_INTEGRITY` / `MEETS_DEVICE_INTEGRITY` / `MEETS_VIRTUAL_INTEGRITY` → `Allow`; solo `MEETS_BASIC_INTEGRITY` → `Warn` sin bloqueo; sin integridad → `Restrict` solo en funciones en línea manteniendo siempre `AllowLocalReading = true`).
+- **Mensajes de transición refinados:** actualizados `DEVICE_INTEGRITY_FAILED` y `DEVICE_INTEGRITY_BASIC_ONLY` en `NebulaReader/Services/PlayIntegrityUiPresentation.cs` para comunicar con claridad a usuarios existentes que sus libros locales y la lectura sin conexión siguen disponibles sin restricciones.
+- **Pruebas y compilaciones ejecutadas (`0` advertencias, `0` errores):**
+  - `node --test backend/play-integrity-worker/test/worker.test.mjs`: **13/13** pruebas correctas (añadida prueba de matriz de alineación con `MEETS_DEVICE_INTEGRITY` de Play Store).
+  - `dotnet test NebulaReader.Tests/NebulaReader.Tests.csproj --no-restore`: **247/247** pruebas correctas (añadida `ExistingUser_DegradingBelowStoreDeviceIntegrityFilter_AlwaysKeepsOfflineLocalReading` verificando degradación de `MEETS_DEVICE_INTEGRITY` → `MEETS_BASIC_INTEGRITY` → `None` + modo sin conexión).
+  - Windows `Release` (`net10.0-windows10.0.19041.0`): **0 advertencias, 0 errores**.
+  - Android `Release` con trimming/R8 (`app.nebulareader.pruebas` v1079 en `releases/pruebas`): **0 advertencias, 0 errores**.
 
-- Crear en código compartido y puro (`NebulaReader/Services/PlayIntegrityPolicyEngine.cs`, enlazado en `NebulaReader.Tests`) el evaluador que traduce las 7 señales y la respuesta firmada del backend a decisiones concretas dentro de la app:
-  - **Licencia (`UNLICENSED`):** ofrecer diálogo oficial de licencia de Play (`GET_LICENSED`) y limitar funciones protegidas hasta regularizar.
-  - **Manipulación de app (`UNRECOGNIZED_VERSION` o firma inválida):** advertir y restringir operaciones sensibles recomendando reinstalar desde Google Play.
-  - **Dispositivo riesgoso (sin `MEETS_BASIC_INTEGRITY`/`MEETS_DEVICE_INTEGRITY`):** aplicar política gradual (advertencia clara y restricción configurable de funciones sensibles sin corromper datos locales).
-  - **Play Games para PC (`MEETS_VIRTUAL_INTEGRITY`):** reconocer explícitamente el entorno virtual oficial de Google Play Games para PC y aplicar la política permitida sin falsos positivos de emulador malicioso.
-  - **Dispositivo hiperactivo (`LEVEL_3`/`LEVEL_4`):** aplicar enfriamiento/limitación en operaciones en línea y alertas de abuso.
-  - **Malware conocido (`MEDIUM_RISK`/`HIGH_RISK` en Play Protect):** alertar al usuario para activar/revisar Play Protect y restringir funciones sensibles hasta resolver el riesgo.
-  - **Apps con permisos riesgosos (`appAccessRiskVerdict`):** ante `UNKNOWN_CAPTURING`/`UNKNOWN_CONTROLLING`/`UNKNOWN_OVERLAYS`, invocar remediación (`CLOSE_UNKNOWN_ACCESS_RISK` / `CLOSE_ALL_ACCESS_RISK`) y proteger vistas sensibles cuando corresponda.
-- Persistir la última evaluación firmada válida en `SecureStorage` (verificando firma y fecha de expiración) para mantener operativa la **lectura local sin conexión** durante la ventana de gracia y revalidar en segundo plano al recuperar conectividad.
+---
 
-**Criterio de aceptación.** Las 7 señales producen decisiones consistentes, auditablemente separadas entre lectura local offline y acciones en línea/protegidas; las pruebas unitarias cubren cada señal, combinaciones de riesgo, caducidad offline y rechazo de caché manipulado.
+## Fase 4 (pendiente heredado) · Firma oficial, pista de pruebas internas y despliegue en Play Store
 
-## Fase 5 · Remediación guiada e interfaz de usuario
+**Estado:** pendiente (heredado de la fase anterior; código, versión `2.1.5` / `10` y AAB estructural de 4 ABI ya verificados localmente).
 
-**Estado:** pendiente.
-
-- Integrar los diálogos nativos de remediación del SDK de Play Integrity (`StandardIntegrityToken.ShowDialog` para `GET_LICENSED`, `CLOSE_UNKNOWN_ACCESS_RISK` y `CLOSE_ALL_ACCESS_RISK`) sobre la `Activity` activa, manejando correctamente el resultado del usuario (`DIALOG_SUCCESSFUL`, `DIALOG_CANCELLED`, `DIALOG_FAILED`) y revalidando el token tras completar la remediación.
-- Mostrar con `NebulaDialog` (respetando el tema oscuro, accesibilidad, foco y cierre limpio) los avisos comprensibles para señales sin diálogo nativo (Play Protect desactivado o con amenaza, app no reconocida, dispositivo riesgoso, hiperactividad o verificación pendiente por falta de conexión), con acciones claras (*Reintentar*, *Abrir Google Play*, *Continuar lectura local* cuando la política lo permita).
-- Añadir en `SettingsPage` una sección compacta de **Seguridad e integridad** (solo visible en Android) que muestre el estado resumido de la última verificación y permita revalidar manualmente sin exponer tokens ni detalles internos.
-
-**Criterio de aceptación.** Cada flujo de remediación y cancelación devuelve al usuario a la biblioteca o al lector sin estados colgados ni pérdida de progreso; los avisos cumplen contraste, tamaño táctil y accesibilidad en Android.
-
-## Fase 6 · Pruebas automatizadas, verificación en Play Console y despliegue oficial
-
-**Estado:** pendiente.
-
-- Añadir pruebas unitarias en `NebulaReader.Tests` para `PlayIntegrityPolicyEngine`, generación/validación de `requestHash` SHA-256, validación de firma y caducidad del caché offline, manejo de los 7 veredictos (incluyendo `MEETS_VIRTUAL_INTEGRITY` y `UNEVALUATED`) y comportamiento en Windows / `app.nebulareader.pruebas`.
-- Publicar una compilación firmada en la **pista de pruebas internas de Google Play Console** (`app.nebulareader.mobile` con `ApplicationVersion` incrementado según `REGLAS_DE_COMPILACION.md`), configurar cuentas de prueba con **respuestas personalizadas de Play Integrity** en Play Console y validar en dispositivo físico los **7 escenarios**:
+- Firmar el AAB oficial `2.1.5` (`ApplicationVersion = 10`) con el keystore de subida externo siguiendo el bloque **AAB oficial para Google Play** de `REGLAS_DE_COMPILACION.md` y verificar dentro del archivo firmado las 4 ABI (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`), `r8.json`, `proguard.map` y los 4/4 símbolos nativos (`libxamarin-app.so.sym`).
+- Subir el AAB firmado a la **pista de pruebas internas** de Google Play Console y configurar cuentas de prueba con **respuestas personalizadas de Play Integrity**.
+- Validar en dispositivo físico (manteniendo intacta la convivencia con `app.nebulareader.pruebas` y la lectura local en modo avión) los **7 escenarios** documentados en `PLAY_INTEGRITY_POLITICA.md` §5:
   1. Licencia válida vs. `UNLICENSED` (`GET_LICENSED`).
-  2. App reconocida por Play vs. versión no reconocida.
+  2. App reconocida por Play vs. `UNRECOGNIZED_VERSION`.
   3. Dispositivo íntegro vs. dispositivo riesgoso.
-  4. Escenario de integridad virtual (`MEETS_VIRTUAL_INTEGRITY`).
-  5. Actividad reciente normal vs. dispositivo hiperactivo.
-  6. Play Protect `NO_ISSUES` vs. riesgo de malware.
-  7. Sin riesgo de acceso vs. apps con permisos riesgosos (`CLOSE_UNKNOWN_ACCESS_RISK` / `CLOSE_ALL_ACCESS_RISK`).
-- Comprobar en Google Play Console → *Protegido con Play* que el indicador pase de `0 de 7` a **`7 de 7 servicios activos`** con tráfico real de verificación en pruebas internas, revisar cuotas/latencias y promover el lanzamiento oficial verificando `r8.json`, `proguard.map`, las cuatro ABI y símbolos nativos del AAB.
+  4. Integridad virtual (`MEETS_VIRTUAL_INTEGRITY`).
+  5. Actividad reciente normal vs. `LEVEL_4`.
+  6. Play Protect `NO_ISSUES` vs. `HIGH_RISK`.
+  7. Sin riesgo de acceso vs. `UNKNOWN_CAPTURING` (`CLOSE_UNKNOWN_ACCESS_RISK` / `CLOSE_ALL_ACCESS_RISK`).
+- Comprobar en Google Play Console → **Protegido con Play** tráfico real en los **7 de 7 servicios activos** de Play Integrity y estado activo en **Verificaciones de dispositivos de la ficha de Play Store**, revisar `logcat` sin errores de R8 y promover el lanzamiento oficial a producción.
 
-**Criterio de aceptación.** Todas las pruebas unitarias pasan, la verificación real en pista interna valida las 7 señales sin afectar la lectura offline ni la convivencia con `app.nebulareader.pruebas`, y Play Console reporta `7 de 7 servicios activos` sin errores de R8 ni regresiones en `logcat`.
+**Criterio de aceptación.** Todas las pruebas automatizadas pasan, la verificación física en pruebas internas valida las 7 señales y la lectura sin conexión sin afectar `app.nebulareader.pruebas`, y *Protegido con Play* muestra todos los controles configurados en verde antes del lanzamiento oficial.
 
 ## Validación y cierre
 
-- Completar cada fase con pruebas unitarias sobre la lógica de evaluación, frescura de tokens, `requestHash`, ventana de gracia sin conexión y compatibilidad multiplataforma.
 - Compilar Windows y Android (APK Release R8 de pruebas y AAB oficial con 4 ABI) verificando `0` advertencias y `0` errores, sin alterar `app.nebulareader.mobile` durante pruebas locales.
-- Marcar cada fase como completada únicamente tras cumplir su criterio de aceptación, registrando aquí las pruebas ejecutadas, versiones verificadas y limitaciones observadas.
+- Marcar cada fase como completada únicamente tras cumplir su criterio de aceptación, registrando en este archivo las opciones activadas, pruebas ejecutadas y versiones verificadas.

@@ -31,7 +31,11 @@ public partial class SettingsPage : ContentPage
         base.OnAppearing();
         ViewModel.ReloadImportedFolders();
         await ViewModel.LoadOnlineKeysAsync();
+        await ViewModel.LoadIntegrityStatusAsync();
     }
+
+    private async void OnRevalidateIntegrityClicked(object sender, EventArgs e) =>
+        await ViewModel.RevalidateIntegrityAsync(this);
 
     private async void OnRegisterFileAssociationsClicked(object sender, EventArgs e)
     {
@@ -149,6 +153,7 @@ public partial class SettingsPage : ContentPage
         LayoutPanel.Padding = panelPadding;
         WindowPanel.Padding = panelPadding;
         OnlineTagsPanel.Padding = panelPadding;
+        SecurityIntegrityPanel.Padding = panelPadding;
         CachePanel.Padding = panelPadding;
         ImportedFoldersPanel.Padding = panelPadding;
     }

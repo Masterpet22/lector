@@ -697,3 +697,32 @@ test("createGoogleServiceAccountJwt rejects missing credentials", async () => {
     /Missing Google service account credentials/
   );
 });
+
+test("Store listing MEETS_DEVICE_INTEGRITY alignment: certified and virtual pass, basic warns, empty restricts while keeping local reading", async () => {
+  const cases = [
+    { verdicts: ["MEETS_BASIC_INTEGRITY", "MEETS_DEVICE_INTEGRITY"], action: "Allow", online: true },
+    { verdicts: ["MEETS_STRONG_INTEGRITY"], action: "Allow", online: true },
+    { verdicts: ["MEETS_VIRTUAL_INTEGRITY"], action: "Allow", online: true },
+    { verdicts: ["MEETS_BASIC_INTEGRITY"], action: "Warn", online: true },
+    { verdicts: [], action: "Restrict", online: false }
+  ];
+
+  for (let i = 0; i < cases.length; i += 1) {
+    const c = cases[i];
+    const h = await createTestHarness({
+      tokenPayloadFactory: () =>
+        createCleanTokenPayload({
+          deviceIntegrity: { deviceRecognitionVerdict: c.verdicts }
+        })
+    });
+    const res = await h.handler.fetch(
+      makeVerifyRequest({ token: `token-store-align-0000000000${i}` }),
+      h.env
+    );
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.verdict.action, c.action);
+    assert.equal(body.verdict.allowOnlineFeatures, c.online);
+    assert.equal(body.verdict.allowLocalReading, true);
+  }
+});

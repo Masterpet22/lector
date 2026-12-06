@@ -80,6 +80,87 @@ public sealed class PlayIntegrityContractsTests
         Assert.Contains("*.keystore", gitignore);
     }
 
+    [Fact]
+    public void RequestHash_Generates64CharLowerHex_AndRespectsSafeProvidedHash()
+    {
+        var computed = PlayIntegrityRequestHash.ComputeSha256Hex(
+            PlayIntegrityProtectedScope.OnlineMetadata,
+            "book-123",
+            "fixed-nonce-01");
+        Assert.Equal(64, computed.Length);
+        Assert.Matches("^[0-9a-f]{64}$", computed);
+
+        var deterministicAgain = PlayIntegrityRequestHash.ComputeSha256Hex(
+            PlayIntegrityProtectedScope.OnlineMetadata,
+            "book-123",
+            "fixed-nonce-01");
+        Assert.Equal(computed, deterministicAgain);
+
+        var reqWithValidHash = new PlayIntegrityRequest(
+            PlayIntegrityProtectedScope.OnlineMetadata,
+            "book-123",
+            RequestHash: computed);
+        Assert.Equal(computed, PlayIntegrityRequestHash.NormalizeOrCompute(reqWithValidHash));
+
+        var reqWithUnsafeHash = new PlayIntegrityRequest(
+            PlayIntegrityProtectedScope.OnlineMetadata,
+            "book-123",
+            RequestHash: "bad hash with spaces!");
+        var fallback = PlayIntegrityRequestHash.NormalizeOrCompute(reqWithUnsafeHash);
+        Assert.Equal(64, fallback.Length);
+        Assert.Matches("^[0-9a-f]{64}$", fallback);
+    }
+
+    [Fact]
+    public void RetryPolicy_ClassifiesStandardIntegrityErrors_AndBoundsBackoff()
+    {
+        var network = PlayIntegrityRetryPolicy.ClassifyStandardErrorCode(PlayIntegrityRetryPolicy.CodeNetworkError);
+        Assert.Equal(PlayIntegritySdkErrorKind.NetworkError, network.Kind);
+        Assert.Equal(PlayIntegrityStatus.TransientFailure, network.Status);
+        Assert.True(network.IsRetryable);
+        Assert.False(network.RequiresProviderRewarm);
+
+        var rateLimit = PlayIntegrityRetryPolicy.ClassifyStandardErrorCode(PlayIntegrityRetryPolicy.CodeTooManyRequests);
+        Assert.Equal(PlayIntegritySdkErrorKind.TooManyRequests, rateLimit.Kind);
+        Assert.True(rateLimit.IsRetryable);
+
+        var expiredProvider = PlayIntegrityRetryPolicy.ClassifyStandardErrorCode(PlayIntegrityRetryPolicy.CodeIntegrityTokenProviderInvalid);
+        Assert.Equal(PlayIntegritySdkErrorKind.TokenProviderInvalid, expiredProvider.Kind);
+        Assert.True(expiredProvider.IsRetryable);
+        Assert.True(expiredProvider.RequiresProviderRewarm);
+
+        var outdatedStore = PlayIntegrityRetryPolicy.ClassifyStandardErrorCode(PlayIntegrityRetryPolicy.CodePlayStoreVersionOutdated);
+        Assert.Equal(PlayIntegritySdkErrorKind.PlayStoreVersionOutdated, outdatedStore.Kind);
+        Assert.Equal(PlayIntegrityStatus.Unavailable, outdatedStore.Status);
+        Assert.False(outdatedStore.IsRetryable);
+
+        var missingServices = PlayIntegrityRetryPolicy.ClassifyStandardErrorCode(PlayIntegrityRetryPolicy.CodePlayServicesNotFound);
+        Assert.Equal(PlayIntegritySdkErrorKind.PlayServicesNotFound, missingServices.Kind);
+        Assert.Equal(PlayIntegrityStatus.Unavailable, missingServices.Status);
+        Assert.False(missingServices.IsRetryable);
+
+        var invalidCloud = PlayIntegrityRetryPolicy.ClassifyStandardErrorCode(PlayIntegrityRetryPolicy.CodeCloudProjectNumberIsInvalid);
+        Assert.Equal(PlayIntegritySdkErrorKind.CloudProjectNumberInvalid, invalidCloud.Kind);
+        Assert.Equal(PlayIntegrityStatus.ConfigurationError, invalidCloud.Status);
+        Assert.False(invalidCloud.IsRetryable);
+
+        Assert.True(PlayIntegrityRetryPolicy.GetBackoffDelay(0) < PlayIntegrityRetryPolicy.GetBackoffDelay(1));
+        Assert.True(PlayIntegrityRetryPolicy.GetBackoffDelay(1) < PlayIntegrityRetryPolicy.GetBackoffDelay(2));
+        Assert.Equal(PlayIntegrityRetryPolicy.GetBackoffDelay(2), PlayIntegrityRetryPolicy.GetBackoffDelay(10));
+    }
+
+    [Fact]
+    public void ProguardConfig_PreservesPlayIntegrityBindingsAndJniListeners()
+    {
+        var root = FindRepositoryRoot();
+        var proguardPath = Path.Combine(root, "NebulaReader", "Platforms", "Android", "proguard.cfg");
+        Assert.True(File.Exists(proguardPath));
+        var content = File.ReadAllText(proguardPath);
+        Assert.Contains("com.google.android.play.core.integrity.**", content);
+        Assert.Contains("com.google.android.gms.tasks.**", content);
+        Assert.Contains("PlayIntegrityService_PlayIntegrityGmsTaskListener", content);
+    }
+
     private static string FindRepositoryRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

@@ -75,6 +75,28 @@ public partial class App : Application
 	protected override Window CreateWindow(IActivationState? activationState)
 	{
 		var window = new Window(new AppShell());
+#if ANDROID
+		var services = Handler?.MauiContext?.Services;
+		var integrityService = services?.GetService<IPlayIntegrityService>();
+		var integrityCoordinator = services?.GetService<IPlayIntegrityCoordinator>();
+		if (integrityService != null || integrityCoordinator != null)
+		{
+			_ = Task.Run(async () =>
+			{
+				try
+				{
+					if (integrityService != null)
+						await integrityService.WarmUpAsync().ConfigureAwait(false);
+					if (integrityCoordinator != null)
+						await integrityCoordinator.TryTriggerBackgroundRefreshIfOnlineAsync().ConfigureAwait(false);
+				}
+				catch (Exception ex)
+				{
+					DiagnosticLog.Write("PlayIntegrity: fallo en tarea de precalentamiento/revalidación inicial", ex);
+				}
+			});
+		}
+#endif
 #if WINDOWS
 		window.HandlerChanged += (_, _) =>
 		{
