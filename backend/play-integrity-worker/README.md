@@ -1,12 +1,12 @@
 # Backend de Play Integrity · Nebula Reader (Cloudflare Workers · \$0)
 
-Servicio HTTPS independiente (fuera del binario de Nebula Reader) que implementa la **Fase 2** de `PLAN_DE_DESARROLLO.md`:
+Servicio HTTPS independiente (fuera del binario de Nebula Reader) que implementa la **Fase 2** de `docs/PLAN_DE_DESARROLLO.md`:
 
 - **Cero dependencias externas** (Web Crypto API y `fetch` nativos de Cloudflare Workers y Node 20+).
 - **Costo operativo \$0** en Cloudflare Workers Free (`100,000` solicitudes/día sin tarjeta de crédito).
 - **Descifrado exclusivo en servidor** llamando a `https://playintegrity.googleapis.com/v1/app.nebulareader.mobile:decodeIntegrityToken` con JWT `RS256` de la cuenta de servicio de Google Cloud.
 - **Validación estricta de `requestDetails`**: paquete `app.nebulareader.mobile`, coincidencia en tiempo constante de `requestHash` y frescura de `timestampMillis` (`≤ 2 minutos`).
-- **Evaluación determinista de las 7 señales** de `PLAY_INTEGRITY_POLITICA.md` (licencias, integridad de apps y certificado Play App Signing, integridad de dispositivos, integridad virtual Play Games para PC, actividad reciente, estado de Play Protect y riesgo de acceso a apps).
+- **Evaluación determinista de las 7 señales** de `docs/PLAY_INTEGRITY_POLITICA.md` (licencias, integridad de apps y certificado Play App Signing, integridad de dispositivos, integridad virtual Play Games para PC, actividad reciente, estado de Play Protect y riesgo de acceso a apps).
 - **Firma ECDSA P-256 (`ES256`)** del sobre del veredicto (`signedEnvelope`) compatible nativamente con .NET `ECDsa.VerifyData` para verificación sin conexión en Android.
 - **Anti-replay** (por hash SHA-256 del token) y **rate limiting** por IP y por dispositivo antes de consumir cuota de Google.
 

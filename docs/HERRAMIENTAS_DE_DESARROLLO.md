@@ -77,16 +77,16 @@ rendimiento final.
 Desde la raíz del repositorio, genera primero un AAB oficial **local sin la clave de publicación**. Este paquete sirve para revisar el contenido; usa las instrucciones de [REGLAS_DE_COMPILACION.md](REGLAS_DE_COMPILACION.md) para firmar el AAB que se enviará a Google Play.
 
 ```powershell
-dotnet clean NebulaReader/NebulaReader.csproj -f net10.0-android -c Release
+dotnet clean NebulaReader/NebulaReader.csproj -f net10.0-android -c Release -p:RuntimeIdentifier=android-arm64
 dotnet publish NebulaReader/NebulaReader.csproj -f net10.0-android -c Release `
-  -p:AndroidPackageFormats=aab -p:AndroidKeyStore=false
+  -p:RuntimeIdentifier=android-arm64 -p:AndroidPackageFormats=aab -p:AndroidKeyStore=false
 
 python scripts/auditar_aab.py `
-  NebulaReader/bin/Release/net10.0-android/app.nebulareader.mobile.aab `
+  NebulaReader/bin/Release/net10.0-android/android-arm64/publish/app.nebulareader.mobile.aab `
   --expected-id app.nebulareader.mobile
 ```
 
-La auditoría usa `dexdump` de Android SDK Build-Tools. Comprueba `r8.json`, `proguard.map`, símbolos nativos, tamaño DEX, ofuscación mínima del 25 %, `EdgeToEdge.enable`, eliminación de `SheetDialog` y llamadas a los setters de barras del sistema. Informa por separado las llamadas que quedan en AndroidX y las llamadas de Material protegidas para API anteriores a 35. Devuelve un código distinto de cero si falla una condición verificable. Repite la auditoría sobre el AAB firmado con la clave de subida antes de enviarlo a Google Play.
+La auditoría usa `dexdump` de Android SDK Build-Tools. Comprueba las 4 ABI (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`), `r8.json`, `proguard.map`, 4/4 símbolos nativos (`libxamarin-app.so.sym`), tamaño DEX, ofuscación mínima del 25 %, presencia de `WindowCompat.setDecorFitsSystemWindows`, ausencia de `EdgeToEdgeApi28` y escrituras `SHORT_EDGES` (`#1`), preservación de `EncryptedSharedPreferences$PrefKeyEncryptionScheme`, eliminación de `SheetDialog` y llamadas a los setters de barras del sistema. Informa por separado las llamadas que quedan en AndroidX y las llamadas de Material protegidas para API anteriores a 35. Devuelve un código distinto de cero si falla una condición verificable. Repite la auditoría sobre el AAB firmado con la clave de subida antes de enviarlo a Google Play.
 
 Para compilar e instalar un APK de pruebas que coexista con la app oficial, usa el bloque de [REGLAS_DE_COMPILACION.md](REGLAS_DE_COMPILACION.md); conserva los identificadores y directorios separados.
 

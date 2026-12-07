@@ -79,15 +79,24 @@ public static class PdfSelectionGeometry
 
         var bestIndex = -1;
         var bestDistSq = maxPixelDistance * maxPixelDistance;
+        var bestCenterDistSq = double.MaxValue;
         for (var i = 0; i < map.Words.Count; i++)
         {
             var word = map.Words[i];
             var dx = Math.Max(Math.Max(word.Left - pdfX, 0), pdfX - word.Right) * pixelsPerPdfX;
             var dy = Math.Max(Math.Max(word.Bottom - pdfY, 0), pdfY - word.Top) * pixelsPerPdfY;
             var distSq = dx * dx + dy * dy;
-            if (distSq <= bestDistSq)
+            if (distSq > bestDistSq + 1e-6) continue;
+
+            var cdx = ((word.Left + word.Right) * 0.5 - pdfX) * pixelsPerPdfX;
+            var cdy = ((word.Bottom + word.Top) * 0.5 - pdfY) * pixelsPerPdfY;
+            var centerDistSq = cdx * cdx + cdy * cdy;
+
+            if (bestIndex < 0 || distSq + 1e-6 < bestDistSq ||
+                (Math.Abs(distSq - bestDistSq) <= 1e-6 && centerDistSq < bestCenterDistSq))
             {
                 bestDistSq = distSq;
+                bestCenterDistSq = centerDistSq;
                 bestIndex = i;
             }
         }
@@ -262,13 +271,15 @@ public static class PdfSelectionGeometry
 
             var curH = Math.Max(current.Top - current.Bottom, 4.0);
             var wordH = Math.Max(word.Top - word.Bottom, 4.0);
+            var curW = Math.Max(current.Right - current.Left, 1.0);
+            var wordW = Math.Max(word.Right - word.Left, 1.0);
             var minH = Math.Min(curH, wordH);
             var maxH = Math.Max(curH, wordH);
             var vOverlap = Math.Min(current.Top, word.Top) - Math.Max(current.Bottom, word.Bottom);
             var sameLine = vOverlap >= minH * 0.4 ||
                 (vOverlap > -2.0 && Math.Abs(current.Bottom - word.Bottom) <= Math.Max(3.5, minH * 0.45));
             var hGap = word.Left - currentRight;
-            var contiguousHorizontal = word.Left >= current.Left - 2.0 &&
+            var contiguousHorizontal = hGap >= -Math.Min(curW, wordW) * 0.25 &&
                 hGap <= Math.Max(maxH * 3.5, 42.0);
 
             if (sameLine && contiguousHorizontal)

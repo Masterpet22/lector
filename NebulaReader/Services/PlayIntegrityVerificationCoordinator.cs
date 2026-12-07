@@ -90,7 +90,7 @@ public sealed class PlayIntegrityCoordinator : IPlayIntegrityCoordinator, IDispo
         _cacheStore = cacheStore;
         _connectivity = connectivity;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
-        _appVersionProvider = appVersionProvider ?? (() => "2.1.4");
+        _appVersionProvider = appVersionProvider ?? (() => "2.2.0");
         _deviceIdProvider = deviceIdProvider ?? (() => "nebula-install");
         _log = log;
 

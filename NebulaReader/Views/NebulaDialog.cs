@@ -8,7 +8,8 @@ internal sealed record NebulaDialogOption(
     string? Value = null,
     string? Subtitle = null,
     string? Icon = null,
-    bool IsDestructive = false)
+    bool IsDestructive = false,
+    string? FontFamily = null)
 {
     public string EffectiveValue => Value ?? Label;
 }
@@ -449,16 +450,20 @@ internal static class NebulaDialog
             }, col++, 0);
         }
 
+        var hasCustomFont = !string.IsNullOrWhiteSpace(option.FontFamily);
         var textStack = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center, InputTransparent = true };
-        textStack.Children.Add(new Label
+        var titleLabel = new Label
         {
             Text = option.Label,
             TextColor = labelColor,
-            FontFamily = "OpenSansSemibold",
-            FontSize = 14,
+            FontFamily = hasCustomFont ? option.FontFamily : "OpenSansSemibold",
+            FontSize = hasCustomFont ? 15 : 14,
             LineBreakMode = LineBreakMode.WordWrap,
             InputTransparent = true
-        });
+        };
+        if (hasCustomFont)
+            TextFontPicker.ApplySystemTypeface(titleLabel);
+        textStack.Children.Add(titleLabel);
         if (!string.IsNullOrWhiteSpace(option.Subtitle))
         {
             textStack.Children.Add(new Label
@@ -783,7 +788,7 @@ internal static class NebulaDialog
         {
             HorizontalOptions = LayoutOptions.Center,
             VerticalOptions = alignTopForKeyboard ? LayoutOptions.Start : LayoutOptions.Center,
-            Margin = alignTopForKeyboard ? new Thickness(0, 36, 0, 12) : Thickness.Zero,
+            Margin = alignTopForKeyboard ? new Thickness(0, 16, 0, 12) : Thickness.Zero,
             MaximumWidthRequest = 520,
             BackgroundColor = CardBg,
             Stroke = CardBorder,
@@ -809,15 +814,42 @@ internal static class NebulaDialog
             var h = overlay.Height > 0 ? overlay.Height : page.Height;
             if (w <= 0 || h <= 0) return;
             var compact = w < 480 || h < 500;
-            overlay.Padding = compact ? new Thickness(12) : new Thickness(20);
+            var basePad = compact ? 12.0 : 20.0;
+#if ANDROID
+            var rawInsets = AndroidSafeArea.Current;
+            var insets = new SafeAreaInsetsValues(
+                rawInsets.Left,
+                rawInsets.Top,
+                rawInsets.Right,
+                rawInsets.Bottom,
+                rawInsets.ImeBottom);
+            var pageHandlesSafeArea = page.SafeAreaEdges != Microsoft.Maui.SafeAreaEdges.None;
+#else
+            var insets = default(SafeAreaInsetsValues);
+            const bool pageHandlesSafeArea = true;
+#endif
+            var pad = SafeAreaLayoutMath.ComputeDialogOverlayPadding(
+                basePad,
+                insets,
+                pageHandlesSafeArea,
+                alignTopForKeyboard);
+
+            overlay.Padding = new Thickness(pad.Left, pad.Top, pad.Right, pad.Bottom);
             card.Padding = compact ? new Thickness(16, 14) : new Thickness(20, 18);
-            card.WidthRequest = Math.Min(520, Math.Max(260, w - (compact ? 24 : 40)));
-            bodyScroll.MaximumHeightRequest = alignTopForKeyboard
-                ? Math.Max(110, Math.Min(210, h * 0.28))
-                : Math.Max(120, Math.Min(360, h - (compact ? 210 : 250)));
+            card.WidthRequest = SafeAreaLayoutMath.ComputeDialogCardWidth(w, pad);
+            bodyScroll.MaximumHeightRequest = SafeAreaLayoutMath.ComputeDialogBodyMaxHeight(
+                h,
+                pad,
+                alignTopForKeyboard,
+                compact);
         }
 
         overlay.SizeChanged += (_, _) => SyncResponsiveSize();
+#if ANDROID
+        void OnSafeAreaChanged(AndroidSafeInsets _) =>
+            MainThread.BeginInvokeOnMainThread(SyncResponsiveSize);
+        AndroidSafeArea.Changed += OnSafeAreaChanged;
+#endif
 
         void OnPageDisappearing(object? sender, EventArgs args) => Finish(default!);
         page.Disappearing += OnPageDisappearing;
@@ -841,6 +873,9 @@ internal static class NebulaDialog
         }
         finally
         {
+#if ANDROID
+            AndroidSafeArea.Changed -= OnSafeAreaChanged;
+#endif
             page.Disappearing -= OnPageDisappearing;
             dismissReg?.Dispose();
             dismissReg = null;

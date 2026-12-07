@@ -6,6 +6,74 @@ namespace NebulaReader.Views;
 /// <summary>Shared dropdown font chooser with a single live preview sample and Apply/Cancel actions.</summary>
 internal static class TextFontPicker
 {
+#if ANDROID
+    private static readonly Lazy<Android.Graphics.Typeface?> CachedSerif = new(() =>
+        LoadSystemFont("/system/fonts/NotoSerif-Regular.ttf", Android.Graphics.Typeface.Serif, "serif"));
+    private static readonly Lazy<Android.Graphics.Typeface?> CachedSansSerif = new(() =>
+        Android.Graphics.Typeface.SansSerif ?? Android.Graphics.Typeface.Create("sans-serif", Android.Graphics.TypefaceStyle.Normal));
+    private static readonly Lazy<Android.Graphics.Typeface?> CachedMonospace = new(() =>
+        LoadSystemFont("/system/fonts/DroidSansMono.ttf", Android.Graphics.Typeface.Monospace, "monospace"));
+
+    private static Android.Graphics.Typeface? LoadSystemFont(string systemPath, Android.Graphics.Typeface? builtin, string cssName)
+    {
+        try
+        {
+            if (File.Exists(systemPath))
+                return Android.Graphics.Typeface.CreateFromFile(systemPath);
+        }
+        catch { }
+        return builtin ?? Android.Graphics.Typeface.Create(cssName, Android.Graphics.TypefaceStyle.Normal);
+    }
+#endif
+
+    public static void ApplySystemTypeface(Label label)
+    {
+#if ANDROID
+        void ApplyNow()
+        {
+            if (label.Handler?.PlatformView is not Android.Widget.TextView textView)
+                return;
+
+            var baseTypeface = label.FontFamily switch
+            {
+                "serif" => CachedSerif.Value,
+                "sans-serif" => CachedSansSerif.Value,
+                "monospace" => CachedMonospace.Value,
+                _ => null
+            };
+            if (baseTypeface == null) return;
+
+            var style = label.FontAttributes switch
+            {
+                FontAttributes.Bold => Android.Graphics.TypefaceStyle.Bold,
+                FontAttributes.Italic => Android.Graphics.TypefaceStyle.Italic,
+                FontAttributes.Bold | FontAttributes.Italic => Android.Graphics.TypefaceStyle.BoldItalic,
+                _ => Android.Graphics.TypefaceStyle.Normal
+            };
+            var typeface = style == Android.Graphics.TypefaceStyle.Normal
+                ? baseTypeface
+                : Android.Graphics.Typeface.Create(baseTypeface, style);
+
+            textView.SetTypeface(typeface, style);
+            textView.Post(() =>
+            {
+                textView.SetTypeface(typeface, style);
+                textView.Invalidate();
+            });
+        }
+
+        label.HandlerChanged += (_, _) => ApplyNow();
+        label.Loaded += (_, _) => ApplyNow();
+        label.SizeChanged += (_, _) => ApplyNow();
+        label.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(Label.FontFamily) or nameof(Label.FontAttributes))
+                ApplyNow();
+        };
+        ApplyNow();
+#endif
+    }
+
     public static string PreviewHtml(TextFontFamily family, double size = 22) =>
         TextFontCatalog.BuildPreviewHtml(family, size);
 
@@ -53,48 +121,91 @@ internal static class TextFontPicker
             TextColor = Color.FromArgb("#D884FF")
         };
 
-        var pickerItems = TextFontCatalog.Options
-            .Select(opt => opt.Family == activeFamily ? $"{opt.DisplayName} (activa)" : opt.DisplayName)
-            .ToList();
-        var picker = new Picker
-        {
-            Title = "Familia de fuente",
-            ItemsSource = pickerItems,
-            SelectedIndex = TextFontCatalog.IndexOf(activeFamily),
-            TextColor = Colors.White,
-            TitleColor = Color.FromArgb("#B8ACC9"),
-            BackgroundColor = Colors.Transparent,
-            HorizontalOptions = LayoutOptions.Fill,
-            HeightRequest = 44,
-            MinimumHeightRequest = 44
-        };
-        SemanticProperties.SetDescription(picker,
-            $"Familia de fuente, opción activa: {TextFontCatalog.GetDisplayName(activeFamily)}");
+        var optionsList = new VerticalStackLayout { Spacing = 8 };
+        var optionCards = new List<(TextFontFamily Family, Border Card, Label Indicator, Label Status, Button Hit)>();
+        var syncPreviewAction = new Action<TextFontFamily>(_ => { });
 
-        var chevron = new Image
+        foreach (var opt in TextFontCatalog.Options)
         {
-            Source = "nebula_chevron_down.png",
-            WidthRequest = 18,
-            HeightRequest = 18,
-            VerticalOptions = LayoutOptions.Center,
-            InputTransparent = true
-        };
-        var pickerGrid = new Grid
-        {
-            ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
-            ColumnSpacing = 6
-        };
-        pickerGrid.Add(picker, 0, 0);
-        pickerGrid.Add(chevron, 1, 0);
-        var pickerBorder = new Border
-        {
-            BackgroundColor = Color.FromArgb("#1C1830"),
-            Stroke = Color.FromArgb("#3A2F5E"),
-            StrokeThickness = 1,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
-            Padding = new Thickness(10, 2),
-            Content = pickerGrid
-        };
+            var family = opt.Family;
+            var indicator = new Label
+            {
+                Text = "◉",
+                TextColor = Color.FromArgb("#D884FF"),
+                FontSize = 18,
+                HorizontalTextAlignment = TextAlignment.Center,
+                VerticalTextAlignment = TextAlignment.Center,
+                InputTransparent = true
+            };
+            var nameLabel = new Label
+            {
+                Text = opt.DisplayName,
+                TextColor = Color.FromArgb("#F5F3FF"),
+                FontFamily = TextFontCatalog.GetUiFontFamily(family),
+                FontSize = 15,
+                VerticalTextAlignment = TextAlignment.Center,
+                InputTransparent = true
+            };
+            ApplySystemTypeface(nameLabel);
+            var statusLabel = new Label
+            {
+                TextColor = Color.FromArgb("#D884FF"),
+                FontFamily = "OpenSansSemibold",
+                FontSize = 11.5,
+                FontAttributes = FontAttributes.Bold,
+                VerticalTextAlignment = TextAlignment.Center,
+                InputTransparent = true
+            };
+            var rowGrid = new Grid
+            {
+                ColumnDefinitions =
+                {
+                    new ColumnDefinition(new GridLength(24)),
+                    new ColumnDefinition(GridLength.Star),
+                    new ColumnDefinition(GridLength.Auto)
+                },
+                ColumnSpacing = 10,
+                VerticalOptions = LayoutOptions.Center
+            };
+            rowGrid.Add(indicator, 0, 0);
+            rowGrid.Add(nameLabel, 1, 0);
+            rowGrid.Add(statusLabel, 2, 0);
+
+            var hitButton = new Button
+            {
+                BackgroundColor = Colors.Transparent,
+                BorderWidth = 0,
+                Padding = 0,
+                Margin = new Thickness(-14, -10),
+                MinimumHeightRequest = 48,
+                CornerRadius = 12
+            };
+            var optionCard = new Border
+            {
+                BackgroundColor = Color.FromArgb("#1C1830"),
+                Stroke = Color.FromArgb("#2A2346"),
+                StrokeThickness = 1,
+                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
+                Padding = new Thickness(14, 10),
+                MinimumHeightRequest = 48
+            };
+            var wrapper = new Grid();
+            wrapper.Children.Add(hitButton);
+            wrapper.Children.Add(rowGrid);
+            optionCard.Content = wrapper;
+
+            hitButton.Clicked += (_, _) => syncPreviewAction(family);
+            hitButton.Focused += (_, _) =>
+            {
+                optionCard.BackgroundColor = Color.FromArgb("#272142");
+                optionCard.Stroke = Color.FromArgb("#D884FF");
+                optionCard.StrokeThickness = 2;
+            };
+            hitButton.Unfocused += (_, _) => syncPreviewAction(pendingFamily);
+
+            optionsList.Children.Add(optionCard);
+            optionCards.Add((family, optionCard, indicator, statusLabel, hitButton));
+        }
 
         var previewLabel = new Label
         {
@@ -105,16 +216,16 @@ internal static class TextFontPicker
         var sampleWeb = new WebView
         {
             HeightRequest = 86,
-            BackgroundColor = Color.FromArgb("#161224"),
+            BackgroundColor = Color.FromArgb("#1C1830"),
             InputTransparent = true
         };
         var sampleBorder = new Border
         {
-            BackgroundColor = Color.FromArgb("#161224"),
-            Stroke = Color.FromArgb("#2F274D"),
+            BackgroundColor = Color.FromArgb("#1C1830"),
+            Stroke = Color.FromArgb("#2A2346"),
             StrokeThickness = 1,
             StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
-            Padding = 0,
+            Padding = 2,
             Content = sampleWeb
         };
 
@@ -166,18 +277,25 @@ internal static class TextFontPicker
             activeHint.Text = candidate == activeFamily
                 ? $"● Opción activa: {activeName}"
                 : $"Vista previa: {candidateName} · Activa: {activeName}";
-            SemanticProperties.SetDescription(picker,
-                $"Familia de fuente, seleccionada para vista previa: {candidateName}. Opción activa: {activeName}");
+            foreach (var entry in optionCards)
+            {
+                var isSelected = entry.Family == candidate;
+                var isCurrent = entry.Family == activeFamily;
+                entry.Card.BackgroundColor = isSelected ? Color.FromArgb("#272142") : Color.FromArgb("#1C1830");
+                entry.Card.Stroke = isSelected ? Color.FromArgb("#9D4EDD") : Color.FromArgb("#2A2346");
+                entry.Card.StrokeThickness = isSelected ? 1.5 : 1;
+                entry.Indicator.Opacity = isSelected ? 1 : 0.2;
+                entry.Status.Text = isSelected ? (isCurrent ? "Activa" : "Vista previa") : (isCurrent ? "Actual" : string.Empty);
+                var entryName = TextFontCatalog.GetDisplayName(entry.Family);
+                SemanticProperties.SetDescription(entry.Hit,
+                    isSelected ? $"Fuente {entryName}, seleccionada" : $"Elegir fuente {entryName}");
+            }
             SemanticProperties.SetDescription(sampleBorder,
                 $"Muestra de texto en fuente {candidateName}");
             sampleWeb.Source = new HtmlWebViewSource { Html = PreviewHtml(candidate) };
         }
 
-        picker.SelectedIndexChanged += (_, _) =>
-        {
-            if (picker.SelectedIndex >= 0)
-                SyncPreview(TextFontCatalog.FamilyAt(picker.SelectedIndex));
-        };
+        syncPreviewAction = SyncPreview;
         SyncPreview(activeFamily);
 
         var actionsRow = new Grid
@@ -188,11 +306,17 @@ internal static class TextFontPicker
         actionsRow.Add(cancelBtn, 0, 0);
         actionsRow.Add(applyBtn, 1, 0);
 
+        var optionsScroll = new ScrollView
+        {
+            MaximumHeightRequest = 240,
+            Content = optionsList
+        };
+
         var stack = new VerticalStackLayout
         {
             Spacing = 10,
             Padding = new Thickness(16),
-            Children = { headerRow, activeHint, pickerBorder, previewLabel, sampleBorder, note, actionsRow }
+            Children = { headerRow, activeHint, optionsScroll, previewLabel, sampleBorder, note, actionsRow }
         };
 
         var overlay = new Grid
@@ -243,8 +367,6 @@ internal static class TextFontPicker
         closeBtn.Clicked += (_, _) => Finish(null);
         cancelBtn.Clicked += (_, _) => Finish(null);
         applyBtn.Clicked += (_, _) => Finish(pendingFamily);
-        picker.Focused += (_, _) => { pickerBorder.Stroke = Color.FromArgb("#D884FF"); pickerBorder.StrokeThickness = 1.8; };
-        picker.Unfocused += (_, _) => { pickerBorder.Stroke = Color.FromArgb("#3A2F5E"); pickerBorder.StrokeThickness = 1; };
 
         owner.Disappearing += OnDisappearing;
         void OnDisappearing(object? sender, EventArgs args) => Finish(null);
@@ -254,7 +376,9 @@ internal static class TextFontPicker
 #if WINDOWS
         owner.Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(45), () =>
         {
-            if (!result.Task.IsCompleted) picker.Focus();
+            if (result.Task.IsCompleted) return;
+            var activeOption = optionCards.FirstOrDefault(entry => entry.Family == activeFamily);
+            (activeOption.Hit ?? applyBtn).Focus();
         });
 #endif
         try { return await result.Task; }

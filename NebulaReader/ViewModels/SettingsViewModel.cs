@@ -99,26 +99,33 @@ public partial class SettingsViewModel : BaseViewModel
         "Ajustar al alto"
     ];
 
-    public IReadOnlyList<string> TextFontOptions { get; } = ["Serif", "Sin serifas", "Monoespaciada"];
+    public IReadOnlyList<string> TextFontOptions { get; } =
+        TextFontCatalog.Options.Select(option => option.DisplayName).ToArray();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TextPreviewFont))]
+    [NotifyPropertyChangedFor(nameof(SelectedTextFontLabel))]
+    [NotifyPropertyChangedFor(nameof(SelectedTextFontUiFamily))]
     public partial int SelectedTextFontIndex { get; set; }
+
+    public string SelectedTextFontLabel => TextFontOptions.ElementAtOrDefault(SelectedTextFontIndex) ?? TextFontOptions[0];
+
+    public string SelectedTextFontUiFamily =>
+        TextFontCatalog.GetUiFontFamily(TextFontCatalog.FamilyAt(SelectedTextFontIndex));
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TextPreviewSize))]
     [NotifyPropertyChangedFor(nameof(TextSizeLabel))]
     public partial double DefaultTextSize { get; set; } = 100;
 
-    public string TextPreviewFont => OperatingSystem.IsWindows()
-        ? SelectedTextFontIndex switch { 1 => "Arial", 2 => "Consolas", _ => "Georgia" }
-        : SelectedTextFontIndex switch { 1 => "sans-serif", 2 => "monospace", _ => "serif" };
+    public string TextPreviewFont => SelectedTextFontUiFamily;
     public double TextPreviewSize => 18 * DefaultTextSize / 100;
     public string TextSizeLabel => $"{Math.Round(DefaultTextSize / 10) * 10:0} %";
 
     partial void OnSelectedTextFontIndexChanged(int value)
     {
-        if (value is >= 0 and <= 2) _settingsService.DefaultTextFontFamily = (TextFontFamily)value;
+        if (value >= 0 && value < TextFontCatalog.Options.Count)
+            _settingsService.DefaultTextFontFamily = TextFontCatalog.FamilyAt(value);
     }
 
     partial void OnDefaultTextSizeChanged(double value) =>
@@ -190,7 +197,7 @@ public partial class SettingsViewModel : BaseViewModel
         _onlineTagSettings = onlineTagSettings;
         SelectedTagLanguage = TagLanguages.Options.First(option => option.Code == _onlineTagSettings.Language);
         _settingsService = settingsService;
-        SelectedTextFontIndex = (int)_settingsService.DefaultTextFontFamily;
+        SelectedTextFontIndex = TextFontCatalog.IndexOf(_settingsService.DefaultTextFontFamily);
         DefaultTextSize = _settingsService.DefaultTextFontPercent;
         _fullScreenService = fullScreenService;
         _importedFolderStore = importedFolderStore;

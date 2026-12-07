@@ -1,7 +1,6 @@
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
-using AndroidX.Activity;
 using AndroidX.AppCompat.App;
 using NebulaReader.Services;
 
@@ -56,10 +55,9 @@ public class MainActivity : MauiAppCompatActivity
     {
         AppCompatDelegate.DefaultNightMode = AppCompatDelegate.ModeNightYes;
         var background = Android.Graphics.Color.Rgb(8, 7, 14);
-        EdgeToEdge.Enable(this, SystemBarStyle.Dark(background.ToArgb()), SystemBarStyle.Dark(background.ToArgb()));
         base.OnCreate(savedInstanceState);
         Delegate?.SetLocalNightMode(AppCompatDelegate.ModeNightYes);
-        Window?.DecorView?.SetBackgroundColor(background);
+        AndroidEdgeToEdge.Apply(Window, background);
         if (Window != null) AndroidSafeArea.Attach(Window);
         if (savedInstanceState == null) ExternalDocumentIntent.Handle(Intent);
     }

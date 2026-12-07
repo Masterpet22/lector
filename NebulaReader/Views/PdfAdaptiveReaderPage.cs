@@ -677,7 +677,8 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
                 {
                     var cached = await LoadCachedRecognitionAsync(index + 1, token);
                     if (cached != null)
-                        return string.Concat(cached.Lines.Select(line => line.Text));
+                        return string.Concat(PdfOcrPageComposer.OrderReadingLines(cached.Lines, page.Width)
+                            .Select(line => line.Text));
                 }
                 return string.Concat(page.Text.Select(block => block.Text));
             }, term, progress, cancellationToken);

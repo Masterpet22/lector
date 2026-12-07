@@ -12,11 +12,18 @@ public partial class ReaderPage
         public double PageWidth { get; set; } = pageWidth;
         public double PageHeight { get; set; } = pageHeight;
         public List<PdfInkStroke> Strokes { get; set; } = [];
+        public PdfInkStroke[] RenderSnapshot { get; private set; } = [];
         public PdfDrawingHistory History { get; } = new();
         public bool IsDirty { get; set; }
         public bool LoadedFromDb { get; set; }
+
+        public void RefreshRenderSnapshot()
+        {
+            RenderSnapshot = Strokes.Count == 0 ? [] : [.. Strokes];
+        }
     }
 
+    private readonly object _pdfDrawingLock = new();
     private readonly Dictionary<int, PdfPageDrawingState> _pdfDrawingCache = new();
     private readonly LinkedList<int> _pdfDrawingLru = new();
     private readonly HashSet<int> _pdfDrawingLoadingPages = new();
@@ -32,28 +39,53 @@ public partial class ReaderPage
 
     private bool _isPdfDrawingMode;
     private bool _isPdfEraserActive;
-    private bool _isPdfStrokeInProgress;
+    private volatile bool _isPdfStrokeInProgress;
     private bool _activeGestureIsEraser;
     private bool _eraserRecordedUndoForGesture;
+    private bool _strokeLimitNoticeShownForGesture;
     private string _pdfInkColorKey = PdfDrawingEngine.DefaultColorKey;
     private float _pdfInkWidthPt = PdfDrawingEngine.DefaultWidthPt;
     private int _activeStrokePageNumber;
     private double _activeStrokePageWidth = 595.28;
     private double _activeStrokePageHeight = 841.89;
     private List<PdfDrawingPoint>? _activeStrokePoints;
+    private List<PdfInkStroke>? _activeGestureSegments;
+    private int _activeGesturePointCount;
     private CancellationTokenSource? _pdfDrawingSaveCts;
     private string? _pdfDrawingBookId;
     private int _pdfDrawingRevision;
 
-#if WINDOWS
+#if !WINDOWS
+    // Render-thread exclusive scratch buffers to avoid allocations and lock contention during GL frames.
+    private readonly List<PdfDrawingPoint> _renderActivePointsBuffer = new(256);
+    private readonly List<PdfInkStroke> _renderActiveSegmentsBuffer = new(4);
+    private readonly SKPaint _skiaInkPaint = new()
+    {
+        Style = SKPaintStyle.Stroke,
+        StrokeCap = SKStrokeCap.Round,
+        StrokeJoin = SKStrokeJoin.Round,
+        IsAntialias = true
+    };
+#else
     private Microsoft.UI.Xaml.Controls.Canvas? _windowsDrawingCanvas;
     private Microsoft.UI.Xaml.Shapes.Polyline? _windowsLivePolyline;
+    private readonly List<Microsoft.UI.Xaml.Shapes.Polyline> _windowsFrozenLivePolylines = [];
     private bool _windowsDrawingSyncQueued;
     private string? _lastWindowsDrawingKey;
 #endif
 
     internal bool IsPdfDrawingMode => _isPdfDrawingMode;
     internal bool IsPdfStrokeInProgress => _isPdfStrokeInProgress;
+    internal int ActivePdfStrokePointCount
+    {
+        get
+        {
+            lock (_pdfDrawingLock)
+            {
+                return _activeGesturePointCount;
+            }
+        }
+    }
 
     private void InitializePdfDrawing()
     {
@@ -259,42 +291,57 @@ public partial class ReaderPage
     private PdfPageDrawingState? GetCurrentPageDrawingStateIfLoaded()
     {
         if (ViewModel == null) return null;
-        return _pdfDrawingCache.TryGetValue(ViewModel.CurrentPageIndex + 1, out var state) ? state : null;
+        lock (_pdfDrawingLock)
+        {
+            return _pdfDrawingCache.TryGetValue(ViewModel.CurrentPageIndex + 1, out var state) ? state : null;
+        }
     }
 
     private PdfPageDrawingState GetOrCreatePageDrawingState(int pageNumber, double pageWidth, double pageHeight)
     {
-        if (_pdfDrawingCache.TryGetValue(pageNumber, out var existing))
+        List<PdfPageDrawingState>? evictedDirty = null;
+        PdfPageDrawingState result;
+        lock (_pdfDrawingLock)
         {
-            TouchDrawingLru(pageNumber);
-            if (pageWidth > 0 && pageHeight > 0 && existing.Strokes.Count == 0)
+            if (_pdfDrawingCache.TryGetValue(pageNumber, out var existing))
             {
-                existing.PageWidth = pageWidth;
-                existing.PageHeight = pageHeight;
+                TouchDrawingLruLocked(pageNumber);
+                if (pageWidth > 0 && pageHeight > 0 && existing.Strokes.Count == 0)
+                {
+                    existing.PageWidth = pageWidth;
+                    existing.PageHeight = pageHeight;
+                }
+                return existing;
             }
-            return existing;
+            result = new PdfPageDrawingState(pageNumber,
+                pageWidth > 0 ? pageWidth : 595.28,
+                pageHeight > 0 ? pageHeight : 841.89);
+            _pdfDrawingCache[pageNumber] = result;
+            TouchDrawingLruLocked(pageNumber);
+            evictedDirty = EvictDrawingCacheIfNeededLocked();
         }
-        var created = new PdfPageDrawingState(pageNumber,
-            pageWidth > 0 ? pageWidth : 595.28,
-            pageHeight > 0 ? pageHeight : 841.89);
-        _pdfDrawingCache[pageNumber] = created;
-        TouchDrawingLru(pageNumber);
-        EvictDrawingCacheIfNeeded();
-        return created;
+        if (evictedDirty != null)
+        {
+            foreach (var dirty in evictedDirty)
+                _ = PersistPageDrawingStateAsync(dirty);
+        }
+        return result;
     }
 
-    private void TouchDrawingLru(int pageNumber)
+    private void TouchDrawingLruLocked(int pageNumber)
     {
         _pdfDrawingLru.Remove(pageNumber);
         _pdfDrawingLru.AddLast(pageNumber);
     }
 
-    private void EvictDrawingCacheIfNeeded()
+    private List<PdfPageDrawingState>? EvictDrawingCacheIfNeededLocked()
     {
+        List<PdfPageDrawingState>? evictedDirty = null;
+        var currentPage = ViewModel != null ? ViewModel.CurrentPageIndex + 1 : -1;
         while (_pdfDrawingCache.Count > PdfDrawingEngine.MaxCachedPages && _pdfDrawingLru.First != null)
         {
             var oldest = _pdfDrawingLru.First.Value;
-            if (ViewModel != null && oldest == ViewModel.CurrentPageIndex + 1)
+            if (oldest == currentPage || (_isPdfStrokeInProgress && oldest == _activeStrokePageNumber))
             {
                 _pdfDrawingLru.RemoveFirst();
                 _pdfDrawingLru.AddLast(oldest);
@@ -302,11 +349,13 @@ public partial class ReaderPage
             }
             if (_pdfDrawingCache.TryGetValue(oldest, out var state) && state.IsDirty)
             {
-                _ = PersistPageDrawingStateAsync(state);
+                evictedDirty ??= [];
+                evictedDirty.Add(state);
             }
             _pdfDrawingLru.RemoveFirst();
             _pdfDrawingCache.Remove(oldest);
         }
+        return evictedDirty;
     }
 
     private void ResetPdfDrawingCacheIfBookChanged()
@@ -314,12 +363,15 @@ public partial class ReaderPage
         var bookId = ViewModel?.CurrentBook?.Format == BookFormat.Pdf ? ViewModel.CurrentBook.Id : null;
         if (string.Equals(_pdfDrawingBookId, bookId, StringComparison.Ordinal)) return;
         _ = FlushPendingPdfDrawingSavesAsync();
-        _pdfDrawingCache.Clear();
-        _pdfDrawingLru.Clear();
-        _pdfDrawingLoadingPages.Clear();
-        _visiblePdfPageRects.Clear();
-        _pdfDrawingBookId = bookId;
-        _pdfDrawingRevision++;
+        lock (_pdfDrawingLock)
+        {
+            _pdfDrawingCache.Clear();
+            _pdfDrawingLru.Clear();
+            _pdfDrawingLoadingPages.Clear();
+            _visiblePdfPageRects.Clear();
+            _pdfDrawingBookId = bookId;
+            _pdfDrawingRevision++;
+        }
     }
 
     private void EnsurePageDrawingLoaded(int pageNumber)
@@ -327,12 +379,15 @@ public partial class ReaderPage
         ResetPdfDrawingCacheIfBookChanged();
         if (_pdfDatabase == null || ViewModel?.CurrentBook is not { Format: BookFormat.Pdf } book || pageNumber < 1)
             return;
-        if (_pdfDrawingCache.TryGetValue(pageNumber, out var existing) && existing.LoadedFromDb)
+        lock (_pdfDrawingLock)
         {
-            TouchDrawingLru(pageNumber);
-            return;
+            if (_pdfDrawingCache.TryGetValue(pageNumber, out var existing) && existing.LoadedFromDb)
+            {
+                TouchDrawingLruLocked(pageNumber);
+                return;
+            }
+            if (!_pdfDrawingLoadingPages.Add(pageNumber)) return;
         }
-        if (!_pdfDrawingLoadingPages.Add(pageNumber)) return;
         var bookId = book.Id;
         _ = LoadPageDrawingAsync(bookId, pageNumber);
     }
@@ -343,22 +398,32 @@ public partial class ReaderPage
         {
             if (_pdfDatabase == null) return;
             var saved = await _pdfDatabase.GetPdfPageDrawingAsync(bookId, pageNumber).ConfigureAwait(false);
+            IReadOnlyList<PdfInkStroke>? deserialized = saved != null
+                ? PdfDrawingEngine.DeserializeStrokes(saved.StrokesJson)
+                : null;
             await MainThread.InvokeOnMainThreadAsync(() =>
             {
-                _pdfDrawingLoadingPages.Remove(pageNumber);
+                lock (_pdfDrawingLock)
+                {
+                    _pdfDrawingLoadingPages.Remove(pageNumber);
+                }
                 if (AppLifetime.IsShuttingDown || !string.Equals(_pdfDrawingBookId, bookId, StringComparison.Ordinal))
                     return;
                 var state = GetOrCreatePageDrawingState(pageNumber,
                     saved?.PageWidth ?? (_pdfTextMap?.Width ?? 595.28),
                     saved?.PageHeight ?? (_pdfTextMap?.Height ?? 841.89));
-                if (!state.IsDirty && saved != null)
+                lock (_pdfDrawingLock)
                 {
-                    state.PageWidth = saved.PageWidth;
-                    state.PageHeight = saved.PageHeight;
-                    state.Strokes = [.. PdfDrawingEngine.DeserializeStrokes(saved.StrokesJson)];
+                    if (!state.IsDirty && saved != null && deserialized != null)
+                    {
+                        state.PageWidth = saved.PageWidth;
+                        state.PageHeight = saved.PageHeight;
+                        state.Strokes = [.. deserialized];
+                        state.RefreshRenderSnapshot();
+                    }
+                    state.LoadedFromDb = true;
+                    _pdfDrawingRevision++;
                 }
-                state.LoadedFromDb = true;
-                _pdfDrawingRevision++;
                 if (ViewModel?.CurrentPageIndex + 1 == pageNumber)
                     SyncPdfDrawingToolbarUi();
                 InvalidateCanvasSurface();
@@ -369,7 +434,13 @@ public partial class ReaderPage
         }
         catch
         {
-            MainThread.BeginInvokeOnMainThread(() => _pdfDrawingLoadingPages.Remove(pageNumber));
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                lock (_pdfDrawingLock)
+                {
+                    _pdfDrawingLoadingPages.Remove(pageNumber);
+                }
+            });
         }
     }
 
@@ -381,26 +452,29 @@ public partial class ReaderPage
         var worldX = (pixelX - CanvasPixelWidth / 2f - _panX) / safeZoom + CanvasPixelWidth / 2f;
         var worldY = (pixelY - CanvasPixelHeight / 2f - _panY) / safeZoom + CanvasPixelHeight / 2f;
 
-        foreach (var (pageIndex, rect) in _visiblePdfPageRects)
+        lock (_pdfDrawingLock)
         {
-            if (rect.IsEmpty) continue;
-            if (worldX >= rect.Left && worldX <= rect.Right && worldY >= rect.Top && worldY <= rect.Bottom)
+            foreach (var (pageIndex, rect) in _visiblePdfPageRects)
             {
-                var pageNumber = pageIndex + 1;
-                var (pw, ph) = ResolvePdfPageMetrics(pageIndex, rect);
-                return (pageNumber, rect, pw, ph);
+                if (rect.IsEmpty) continue;
+                if (worldX >= rect.Left && worldX <= rect.Right && worldY >= rect.Top && worldY <= rect.Bottom)
+                {
+                    var pageNumber = pageIndex + 1;
+                    var (pw, ph) = ResolvePdfPageMetricsLocked(pageIndex, rect);
+                    return (pageNumber, rect, pw, ph);
+                }
             }
-        }
-        if (!_pdfCurrentRect.IsEmpty)
-        {
-            var idx = ViewModel.CurrentPageIndex;
-            var (pw, ph) = ResolvePdfPageMetrics(idx, _pdfCurrentRect);
-            return (idx + 1, _pdfCurrentRect, pw, ph);
+            if (!_pdfCurrentRect.IsEmpty)
+            {
+                var idx = ViewModel.CurrentPageIndex;
+                var (pw, ph) = ResolvePdfPageMetricsLocked(idx, _pdfCurrentRect);
+                return (idx + 1, _pdfCurrentRect, pw, ph);
+            }
         }
         return null;
     }
 
-    private (double PageWidth, double PageHeight) ResolvePdfPageMetrics(int pageIndex, SKRect rect)
+    private (double PageWidth, double PageHeight) ResolvePdfPageMetricsLocked(int pageIndex, SKRect rect)
     {
         if (_pdfDrawingCache.TryGetValue(pageIndex + 1, out var cached) &&
             cached.PageWidth > 0 && cached.PageHeight > 0 && cached.Strokes.Count > 0)
@@ -421,101 +495,270 @@ public partial class ReaderPage
         StopFlingInertia();
         var (pageNumber, dest, pageW, pageH) = target.Value;
         var state = GetOrCreatePageDrawingState(pageNumber, pageW, pageH);
-        state.LoadedFromDb = true;
-        _activeStrokePageNumber = pageNumber;
-        _activeStrokePageWidth = state.PageWidth;
-        _activeStrokePageHeight = state.PageHeight;
-        _activeGestureIsEraser = forceEraser || _isPdfEraserActive;
-        _eraserRecordedUndoForGesture = false;
-        _isPdfStrokeInProgress = true;
+        var isEraser = forceEraser || _isPdfEraserActive;
+
+        double statePageW;
+        double statePageH;
+        lock (_pdfDrawingLock)
+        {
+            state.LoadedFromDb = true;
+            statePageW = state.PageWidth;
+            statePageH = state.PageHeight;
+            if (!isEraser && state.Strokes.Count >= PdfDrawingEngine.MaxStrokesPerPage)
+            {
+                _isPdfStrokeInProgress = false;
+                goto LimitReached;
+            }
+            _activeStrokePageNumber = pageNumber;
+            _activeStrokePageWidth = statePageW;
+            _activeStrokePageHeight = statePageH;
+            _activeGestureIsEraser = isEraser;
+            _eraserRecordedUndoForGesture = false;
+            _strokeLimitNoticeShownForGesture = false;
+            _activeGesturePointCount = 0;
+            _activeGestureSegments = null;
+            _isPdfStrokeInProgress = true;
+        }
 
         var (pdfX, pdfY) = PdfSelectionGeometry.ScreenToPdf(pixelX, pixelY,
             CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
             dest.Left, dest.Top, dest.Width, dest.Height,
-            state.PageWidth, state.PageHeight);
+            statePageW, statePageH);
 
-        if (_activeGestureIsEraser)
+        if (isEraser)
         {
             ApplyPdfEraserAt(state, dest, pdfX, pdfY);
             return true;
         }
 
-        if (state.Strokes.Count >= PdfDrawingEngine.MaxStrokesPerPage)
+        lock (_pdfDrawingLock)
         {
-            _isPdfStrokeInProgress = false;
-            ShowPdfStatus("Límite de trazos alcanzado en esta página.", autoHideSeconds: 3);
-            return false;
+            var points = new List<PdfDrawingPoint>(64);
+            if (PdfDrawingEngine.TryAppendPoint(points, pdfX, pdfY, statePageW, statePageH, minDistancePt: 0))
+                _activeGesturePointCount = 1;
+            _activeStrokePoints = points;
         }
-
-        _activeStrokePoints = new List<PdfDrawingPoint>(32);
-        PdfDrawingEngine.TryAppendPoint(_activeStrokePoints, pdfX, pdfY,
-            state.PageWidth, state.PageHeight, minDistancePt: 0);
 #if WINDOWS
-        BeginWindowsLivePolyline(dest, state.PageWidth, state.PageHeight, pdfX, pdfY);
+        BeginWindowsLivePolyline(dest, statePageW, statePageH, pdfX, pdfY);
 #else
         InvalidateCanvasSurface();
 #endif
         return true;
+
+    LimitReached:
+        ShowPdfStatus("Límite de trazos alcanzado en esta página.", autoHideSeconds: 3);
+        return false;
     }
 
-    internal void MovePdfDrawingStroke(float pixelX, float pixelY)
+    internal bool MovePdfDrawingStroke(float pixelX, float pixelY, bool invalidate = true)
     {
-        if (!_isPdfStrokeInProgress) return;
-        if (!_visiblePdfPageRects.TryGetValue(_activeStrokePageNumber - 1, out var dest) || dest.IsEmpty)
-            dest = _pdfCurrentRect;
-        if (dest.IsEmpty || CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0) return;
+        if (!_isPdfStrokeInProgress) return false;
+        if (CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0) return false;
+
+        SKRect dest;
+        int activePage;
+        double pageW;
+        double pageH;
+        bool isEraser;
+        lock (_pdfDrawingLock)
+        {
+            if (!_isPdfStrokeInProgress) return false;
+            activePage = _activeStrokePageNumber;
+            pageW = _activeStrokePageWidth;
+            pageH = _activeStrokePageHeight;
+            isEraser = _activeGestureIsEraser;
+            if (!_visiblePdfPageRects.TryGetValue(activePage - 1, out dest) || dest.IsEmpty)
+                dest = _pdfCurrentRect;
+        }
+        if (dest.IsEmpty) return false;
 
         var (pdfX, pdfY) = PdfSelectionGeometry.ScreenToPdf(pixelX, pixelY,
             CanvasPixelWidth, CanvasPixelHeight, _zoom, _panX, _panY,
             dest.Left, dest.Top, dest.Width, dest.Height,
-            _activeStrokePageWidth, _activeStrokePageHeight);
+            pageW, pageH);
 
-        if (_activeGestureIsEraser)
+        if (isEraser)
         {
-            if (_pdfDrawingCache.TryGetValue(_activeStrokePageNumber, out var state))
-                ApplyPdfEraserAt(state, dest, pdfX, pdfY);
-            return;
+            PdfPageDrawingState? eraserState;
+            lock (_pdfDrawingLock)
+            {
+                _pdfDrawingCache.TryGetValue(activePage, out eraserState);
+            }
+            if (eraserState != null)
+                return ApplyPdfEraserAt(eraserState, dest, pdfX, pdfY);
+            return false;
         }
 
-        if (_activeStrokePoints == null) return;
-        if (!PdfDrawingEngine.TryAppendPoint(_activeStrokePoints, pdfX, pdfY,
-                _activeStrokePageWidth, _activeStrokePageHeight))
-            return;
+        PdfAppendPointStatus status;
+        PdfDrawingPoint clampedPt;
+#if WINDOWS
+        List<PdfDrawingPoint>? simplifiedSnapshot = null;
+        PdfDrawingPoint? splitBridgePoint = null;
+#endif
+        var showLimitNotice = false;
+
+        lock (_pdfDrawingLock)
+        {
+            if (!_isPdfStrokeInProgress || _activeStrokePoints == null) return false;
+            status = PdfDrawingEngine.TryAppendPointWithContinuation(
+                _activeStrokePoints, pdfX, pdfY, pageW, pageH, out clampedPt);
+
+            if (status == PdfAppendPointStatus.Ignored)
+                return false;
+
+            if (status == PdfAppendPointStatus.Appended)
+            {
+                _activeGesturePointCount++;
+            }
+            else if (status == PdfAppendPointStatus.AppendedAfterSimplify)
+            {
+                _activeGesturePointCount++;
+#if WINDOWS
+                simplifiedSnapshot = [.. _activeStrokePoints];
+#endif
+            }
+            else if (status == PdfAppendPointStatus.SplitRequired)
+            {
+                var committedSoFar = (_pdfDrawingCache.TryGetValue(activePage, out var pageState) ? pageState.Strokes.Count : 0)
+                    + (_activeGestureSegments?.Count ?? 0);
+
+                if (committedSoFar < PdfDrawingEngine.MaxStrokesPerPage - 1)
+                {
+                    var lastPoint = _activeStrokePoints[^1];
+                    var completedPoints = PdfDrawingEngine.SimplifyPoints(_activeStrokePoints, PdfDrawingEngine.CommitSimplifyEpsilonPt);
+                    _activeGestureSegments ??= [];
+                    _activeGestureSegments.Add(new PdfInkStroke(_pdfInkColorKey, _pdfInkWidthPt, completedPoints));
+
+                    _activeStrokePoints = new List<PdfDrawingPoint>(64) { lastPoint, clampedPt };
+                    _activeGesturePointCount++;
+#if WINDOWS
+                    splitBridgePoint = lastPoint;
+#endif
+                }
+                else
+                {
+                    // Page is at MaxStrokesPerPage: adaptively simplify in place so drawing stays responsive and never crashes.
+                    var compacted = PdfDrawingEngine.SimplifyPoints(_activeStrokePoints, PdfDrawingEngine.LiveSimplifyEpsilonPt * 2.5);
+                    if (compacted.Count >= PdfDrawingEngine.MaxPointsPerStroke)
+                    {
+                        var halved = new List<PdfDrawingPoint>(compacted.Count / 2 + 2);
+                        for (var i = 0; i < compacted.Count - 1; i += 2)
+                            halved.Add(compacted[i]);
+                        halved.Add(compacted[^1]);
+                        compacted = halved;
+                    }
+                    _activeStrokePoints.Clear();
+                    _activeStrokePoints.AddRange(compacted);
+                    _activeStrokePoints.Add(clampedPt);
+                    _activeGesturePointCount++;
+#if WINDOWS
+                    simplifiedSnapshot = [.. _activeStrokePoints];
+#endif
+                    if (!_strokeLimitNoticeShownForGesture)
+                    {
+                        _strokeLimitNoticeShownForGesture = true;
+                        showLimitNotice = true;
+                    }
+                }
+            }
+        }
+
+        if (showLimitNotice)
+            ShowPdfStatus("Página con muchos trazos: simplificando trazo automáticamente.", autoHideSeconds: 3);
 
 #if WINDOWS
-        AppendWindowsLivePolylinePoint(dest, _activeStrokePageWidth, _activeStrokePageHeight, pdfX, pdfY);
+        if (splitBridgePoint != null)
+            SplitWindowsLivePolyline(dest, pageW, pageH, splitBridgePoint, clampedPt);
+        else if (simplifiedSnapshot != null)
+            RebuildWindowsLivePolyline(dest, pageW, pageH, simplifiedSnapshot);
+        else
+            AppendWindowsLivePolylinePoint(dest, pageW, pageH, clampedPt.X, clampedPt.Y);
 #else
-        InvalidateCanvasSurface();
+        if (invalidate)
+            InvalidateCanvasSurface();
 #endif
+        return true;
     }
 
     internal void EndPdfDrawingStroke(bool cancel = false)
     {
         if (!_isPdfStrokeInProgress) return;
-        _isPdfStrokeInProgress = false;
 
-        if (_activeGestureIsEraser)
+        bool wasEraser;
+        List<PdfDrawingPoint>? points;
+        List<PdfInkStroke>? splitSegments;
+        int pageNumber;
+        string colorKey;
+        float widthPt;
+        lock (_pdfDrawingLock)
         {
+            if (!_isPdfStrokeInProgress) return;
+            _isPdfStrokeInProgress = false;
+            wasEraser = _activeGestureIsEraser;
             _activeGestureIsEraser = false;
             _eraserRecordedUndoForGesture = false;
+            _strokeLimitNoticeShownForGesture = false;
+            points = _activeStrokePoints;
+            _activeStrokePoints = null;
+            splitSegments = _activeGestureSegments;
+            _activeGestureSegments = null;
+            _activeGesturePointCount = 0;
+            pageNumber = _activeStrokePageNumber;
+            colorKey = _pdfInkColorKey;
+            widthPt = _pdfInkWidthPt;
+        }
+
+        if (wasEraser)
+        {
             SyncPdfDrawingToolbarUi();
             return;
         }
 
-        var points = _activeStrokePoints;
-        _activeStrokePoints = null;
 #if WINDOWS
         ClearWindowsLivePolyline();
 #endif
-        if (!cancel && points is { Count: > 0 } &&
-            _pdfDrawingCache.TryGetValue(_activeStrokePageNumber, out var state))
+        var committed = false;
+        if (!cancel && ((points is { Count: > 0 }) || (splitSegments is { Count: > 0 })))
         {
-            state.History.RecordBeforeChange(state.Strokes);
-            state.Strokes.Add(new PdfInkStroke(_pdfInkColorKey, _pdfInkWidthPt, points));
-            state.IsDirty = true;
-            _pdfDrawingRevision++;
-            ScheduleDebouncedPdfDrawingSave();
+            lock (_pdfDrawingLock)
+            {
+                if (_pdfDrawingCache.TryGetValue(pageNumber, out var state))
+                {
+                    var hasAny = false;
+                    var finalPoints = points is { Count: > 0 }
+                        ? PdfDrawingEngine.SimplifyPoints(points, PdfDrawingEngine.CommitSimplifyEpsilonPt)
+                        : null;
+                    if ((splitSegments is { Count: > 0 }) || (finalPoints is { Count: > 0 }))
+                    {
+                        state.History.RecordBeforeChange(state.Strokes);
+                        if (splitSegments != null)
+                        {
+                            foreach (var seg in splitSegments)
+                            {
+                                if (state.Strokes.Count >= PdfDrawingEngine.MaxStrokesPerPage) break;
+                                state.Strokes.Add(seg);
+                                hasAny = true;
+                            }
+                        }
+                        if (finalPoints is { Count: > 0 } && state.Strokes.Count < PdfDrawingEngine.MaxStrokesPerPage)
+                        {
+                            state.Strokes.Add(new PdfInkStroke(colorKey, widthPt, finalPoints));
+                            hasAny = true;
+                        }
+                        if (hasAny)
+                        {
+                            state.RefreshRenderSnapshot();
+                            state.IsDirty = true;
+                            _pdfDrawingRevision++;
+                            committed = true;
+                        }
+                    }
+                }
+            }
         }
+        if (committed)
+            ScheduleDebouncedPdfDrawingSave();
+
         SyncPdfDrawingToolbarUi();
         InvalidateCanvasSurface();
 #if WINDOWS
@@ -523,38 +766,49 @@ public partial class ReaderPage
 #endif
     }
 
-    private void ApplyPdfEraserAt(PdfPageDrawingState state, SKRect dest, double pdfX, double pdfY)
+    private bool ApplyPdfEraserAt(PdfPageDrawingState state, SKRect dest, double pdfX, double pdfY)
     {
         var scale = Math.Max(0.5f, DipToPixelScale());
         var pxPerPt = Math.Max(0.1, dest.Width / Math.Max(1.0, state.PageWidth) * _zoom);
         var radiusPt = Math.Clamp(16.0 * scale / pxPerPt, 6.0, 48.0);
-        var (remaining, removedAny) = PdfDrawingEngine.EraseAt(state.Strokes, pdfX, pdfY, radiusPt);
-        if (!removedAny) return;
-
-        if (!_eraserRecordedUndoForGesture)
+        bool removedAny;
+        lock (_pdfDrawingLock)
         {
-            state.History.RecordBeforeChange(state.Strokes);
-            _eraserRecordedUndoForGesture = true;
+            var (remaining, removed) = PdfDrawingEngine.EraseAt(state.Strokes, pdfX, pdfY, radiusPt);
+            removedAny = removed;
+            if (!removedAny) return false;
+
+            if (!_eraserRecordedUndoForGesture)
+            {
+                state.History.RecordBeforeChange(state.Strokes);
+                _eraserRecordedUndoForGesture = true;
+            }
+            state.Strokes = remaining;
+            state.RefreshRenderSnapshot();
+            state.IsDirty = true;
+            _pdfDrawingRevision++;
         }
-        state.Strokes = remaining;
-        state.IsDirty = true;
-        _pdfDrawingRevision++;
         ScheduleDebouncedPdfDrawingSave();
         SyncPdfDrawingToolbarUi();
         InvalidateCanvasSurface();
 #if WINDOWS
         SyncWindowsPdfDrawings(force: true);
 #endif
+        return true;
     }
 
     internal bool UndoPdfDrawing()
     {
         if (!_isPdfDrawingMode || GetCurrentPageDrawingStateIfLoaded() is not { } state) return false;
-        var previous = state.History.Undo(state.Strokes);
-        if (previous == null) return false;
-        state.Strokes = previous;
-        state.IsDirty = true;
-        _pdfDrawingRevision++;
+        lock (_pdfDrawingLock)
+        {
+            var previous = state.History.Undo(state.Strokes);
+            if (previous == null) return false;
+            state.Strokes = previous;
+            state.RefreshRenderSnapshot();
+            state.IsDirty = true;
+            _pdfDrawingRevision++;
+        }
         ScheduleDebouncedPdfDrawingSave();
         SyncPdfDrawingToolbarUi();
         InvalidateCanvasSurface();
@@ -567,11 +821,15 @@ public partial class ReaderPage
     internal bool RedoPdfDrawing()
     {
         if (!_isPdfDrawingMode || GetCurrentPageDrawingStateIfLoaded() is not { } state) return false;
-        var next = state.History.Redo(state.Strokes);
-        if (next == null) return false;
-        state.Strokes = next;
-        state.IsDirty = true;
-        _pdfDrawingRevision++;
+        lock (_pdfDrawingLock)
+        {
+            var next = state.History.Redo(state.Strokes);
+            if (next == null) return false;
+            state.Strokes = next;
+            state.RefreshRenderSnapshot();
+            state.IsDirty = true;
+            _pdfDrawingRevision++;
+        }
         ScheduleDebouncedPdfDrawingSave();
         SyncPdfDrawingToolbarUi();
         InvalidateCanvasSurface();
@@ -583,15 +841,25 @@ public partial class ReaderPage
 
     private async Task ClearCurrentPageDrawingsAsync()
     {
-        if (GetCurrentPageDrawingStateIfLoaded() is not { Strokes.Count: > 0 } state) return;
+        if (GetCurrentPageDrawingStateIfLoaded() is not { } state) return;
+        int strokeCount;
+        lock (_pdfDrawingLock)
+        {
+            strokeCount = state.Strokes.Count;
+        }
+        if (strokeCount == 0) return;
         if (!await NebulaDialog.ShowConfirmAsync(this, "Borrar dibujos de la página",
-                $"¿Eliminar los {state.Strokes.Count} trazo(s) de la página {state.PageNumber}?",
+                $"¿Eliminar los {strokeCount} trazo(s) de la página {state.PageNumber}?",
                 "Eliminar", "Cancelar", isDestructive: true, icon: "nebula_trash.png"))
             return;
-        state.History.RecordBeforeChange(state.Strokes);
-        state.Strokes = [];
-        state.IsDirty = true;
-        _pdfDrawingRevision++;
+        lock (_pdfDrawingLock)
+        {
+            state.History.RecordBeforeChange(state.Strokes);
+            state.Strokes = [];
+            state.RefreshRenderSnapshot();
+            state.IsDirty = true;
+            _pdfDrawingRevision++;
+        }
         ScheduleDebouncedPdfDrawingSave();
         SyncPdfDrawingToolbarUi();
         InvalidateCanvasSurface();
@@ -628,34 +896,51 @@ public partial class ReaderPage
         _pdfDrawingSaveCts?.Cancel();
         _pdfDrawingSaveCts?.Dispose();
         _pdfDrawingSaveCts = null;
-        var dirtyStates = _pdfDrawingCache.Values.Where(s => s.IsDirty).ToArray();
+        PdfPageDrawingState[] dirtyStates;
+        lock (_pdfDrawingLock)
+        {
+            dirtyStates = _pdfDrawingCache.Values.Where(s => s.IsDirty).ToArray();
+        }
         foreach (var state in dirtyStates)
             await PersistPageDrawingStateAsync(state);
     }
 
     private async Task PersistPageDrawingStateAsync(PdfPageDrawingState state)
     {
-        if (_pdfDatabase == null || string.IsNullOrWhiteSpace(_pdfDrawingBookId)) return;
-        var bookId = _pdfDrawingBookId;
-        state.IsDirty = false;
-        var json = PdfDrawingEngine.SerializeStrokes(state.Strokes);
+        if (_pdfDatabase == null) return;
+        string? bookId;
+        PdfInkStroke[] strokesSnapshot;
+        double pageWidth;
+        double pageHeight;
+        int pageNumber;
+        lock (_pdfDrawingLock)
+        {
+            bookId = _pdfDrawingBookId;
+            if (string.IsNullOrWhiteSpace(bookId)) return;
+            state.IsDirty = false;
+            strokesSnapshot = state.RenderSnapshot;
+            pageWidth = state.PageWidth;
+            pageHeight = state.PageHeight;
+            pageNumber = state.PageNumber;
+        }
+        var json = await Task.Run(() => PdfDrawingEngine.SerializeStrokes(strokesSnapshot)).ConfigureAwait(false);
         var model = new PdfPageDrawing
         {
-            Id = PdfPageDrawing.CreateId(bookId, state.PageNumber),
+            Id = PdfPageDrawing.CreateId(bookId, pageNumber),
             BookId = bookId,
-            PageNumber = state.PageNumber,
-            PageWidth = state.PageWidth,
-            PageHeight = state.PageHeight,
-            StrokeCount = state.Strokes.Count,
+            PageNumber = pageNumber,
+            PageWidth = pageWidth,
+            PageHeight = pageHeight,
+            StrokeCount = strokesSnapshot.Length,
             StrokesJson = json,
             UpdatedAtUtc = DateTime.UtcNow
         };
         try
         {
-            if (state.Strokes.Count == 0)
-                await _pdfDatabase.DeletePdfPageDrawingAsync(bookId, state.PageNumber);
+            if (strokesSnapshot.Length == 0)
+                await _pdfDatabase.DeletePdfPageDrawingAsync(bookId, pageNumber).ConfigureAwait(false);
             else
-                await _pdfDatabase.SavePdfPageDrawingAsync(model);
+                await _pdfDatabase.SavePdfPageDrawingAsync(model).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -671,10 +956,13 @@ public partial class ReaderPage
 
     private async Task ReloadVisiblePdfDrawingsAsync()
     {
-        _pdfDrawingCache.Clear();
-        _pdfDrawingLru.Clear();
-        _pdfDrawingLoadingPages.Clear();
-        _pdfDrawingRevision++;
+        lock (_pdfDrawingLock)
+        {
+            _pdfDrawingCache.Clear();
+            _pdfDrawingLru.Clear();
+            _pdfDrawingLoadingPages.Clear();
+            _pdfDrawingRevision++;
+        }
         if (ViewModel?.CurrentBook?.Format == BookFormat.Pdf)
             EnsurePageDrawingLoaded(ViewModel.CurrentPageIndex + 1);
         InvalidateCanvasSurface();
@@ -686,75 +974,156 @@ public partial class ReaderPage
 
     private void BeginRenderVisiblePdfPageRects()
     {
-        _visiblePdfPageRects.Clear();
+        lock (_pdfDrawingLock)
+        {
+            _visiblePdfPageRects.Clear();
+        }
     }
 
     private void DrawPdfPageStrokes(SKCanvas canvas, int pageIndex, SKRect destination)
     {
         if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf) return;
-        _visiblePdfPageRects[pageIndex] = destination;
         var pageNumber = pageIndex + 1;
-        EnsurePageDrawingLoaded(pageNumber);
+        var needsLoad = false;
 
 #if !WINDOWS
-        if (_pdfDrawingCache.TryGetValue(pageNumber, out var state) && state.Strokes.Count > 0)
+        PdfInkStroke[]? committedStrokes = null;
+        double statePageWidth = 0;
+        double statePageHeight = 0;
+        var hasActiveStroke = false;
+        var hasActiveSegments = false;
+        double activePageW = 0;
+        double activePageH = 0;
+        string activeColor = PdfDrawingEngine.DefaultColorKey;
+        float activeWidth = PdfDrawingEngine.DefaultWidthPt;
+
+        _renderActivePointsBuffer.Clear();
+        _renderActiveSegmentsBuffer.Clear();
+
+        lock (_pdfDrawingLock)
         {
-            foreach (var stroke in state.Strokes)
-                DrawSkiaInkStroke(canvas, destination, state.PageWidth, state.PageHeight,
+            _visiblePdfPageRects[pageIndex] = destination;
+            if (_pdfDrawingCache.TryGetValue(pageNumber, out var state))
+            {
+                if (!state.LoadedFromDb && !_pdfDrawingLoadingPages.Contains(pageNumber))
+                    needsLoad = true;
+                if (state.RenderSnapshot.Length > 0)
+                {
+                    committedStrokes = state.RenderSnapshot;
+                    statePageWidth = state.PageWidth;
+                    statePageHeight = state.PageHeight;
+                }
+            }
+            else if (!_pdfDrawingLoadingPages.Contains(pageNumber))
+            {
+                needsLoad = true;
+            }
+
+            if (_isPdfStrokeInProgress && !_activeGestureIsEraser && _activeStrokePageNumber == pageNumber)
+            {
+                activePageW = _activeStrokePageWidth;
+                activePageH = _activeStrokePageHeight;
+                activeColor = _pdfInkColorKey;
+                activeWidth = _pdfInkWidthPt;
+
+                if (_activeGestureSegments is { Count: > 0 })
+                {
+                    _renderActiveSegmentsBuffer.AddRange(_activeGestureSegments);
+                    hasActiveSegments = true;
+                }
+                if (_activeStrokePoints is { Count: > 0 })
+                {
+                    _renderActivePointsBuffer.AddRange(_activeStrokePoints);
+                    hasActiveStroke = true;
+                }
+            }
+        }
+
+        if (needsLoad && !AppLifetime.IsShuttingDown)
+            MainThread.BeginInvokeOnMainThread(() => EnsurePageDrawingLoaded(pageNumber));
+
+        if (committedStrokes != null)
+        {
+            foreach (var stroke in committedStrokes)
+                DrawSkiaInkStroke(canvas, destination, statePageWidth, statePageHeight,
                     stroke.ColorKey, stroke.WidthPt, stroke.Points);
         }
-        if (_isPdfStrokeInProgress && !_activeGestureIsEraser &&
-            _activeStrokePageNumber == pageNumber && _activeStrokePoints is { Count: > 0 })
+        if (hasActiveSegments)
         {
-            DrawSkiaInkStroke(canvas, destination, _activeStrokePageWidth, _activeStrokePageHeight,
-                _pdfInkColorKey, _pdfInkWidthPt, _activeStrokePoints);
+            foreach (var seg in _renderActiveSegmentsBuffer)
+                DrawSkiaInkStroke(canvas, destination, activePageW, activePageH,
+                    seg.ColorKey, seg.WidthPt, seg.Points);
+        }
+        if (hasActiveStroke)
+        {
+            DrawSkiaInkStroke(canvas, destination, activePageW, activePageH,
+                activeColor, activeWidth, _renderActivePointsBuffer);
         }
 #else
+        lock (_pdfDrawingLock)
+        {
+            _visiblePdfPageRects[pageIndex] = destination;
+            if (!_pdfDrawingCache.TryGetValue(pageNumber, out var state) || !state.LoadedFromDb)
+                needsLoad = !_pdfDrawingLoadingPages.Contains(pageNumber);
+        }
+        if (needsLoad && !AppLifetime.IsShuttingDown)
+            MainThread.BeginInvokeOnMainThread(() => EnsurePageDrawingLoaded(pageNumber));
         ScheduleWindowsPdfDrawingSync();
 #endif
     }
 
 #if !WINDOWS
-    private static void DrawSkiaInkStroke(SKCanvas canvas, SKRect dest, double pageWidth, double pageHeight,
+    private void DrawSkiaInkStroke(SKCanvas canvas, SKRect dest, double pageWidth, double pageHeight,
         string colorKey, float widthPt, IReadOnlyList<PdfDrawingPoint> points)
     {
-        if (points.Count == 0 || pageWidth <= 0 || pageHeight <= 0) return;
+        if (points.Count == 0 || pageWidth <= 0 || pageHeight <= 0 || dest.Width <= 0 || dest.Height <= 0)
+            return;
         var colorOpt = PdfDrawingEngine.GetColor(colorKey);
         var strokePx = Math.Max(1.2f, (float)(widthPt / pageWidth * dest.Width));
-        using var paint = new SKPaint
-        {
-            Color = new SKColor(colorOpt.R, colorOpt.G, colorOpt.B, 235),
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = strokePx,
-            StrokeCap = SKStrokeCap.Round,
-            StrokeJoin = SKStrokeJoin.Round,
-            IsAntialias = true
-        };
+        if (!float.IsFinite(strokePx)) return;
+
+        var paint = _skiaInkPaint;
+        paint.Color = new SKColor(colorOpt.R, colorOpt.G, colorOpt.B, 235);
+        paint.StrokeWidth = strokePx;
 
         float ToX(double pdfX) => dest.Left + (float)(pdfX / pageWidth * dest.Width);
         float ToY(double pdfY) => dest.Top + (float)((pageHeight - pdfY) / pageHeight * dest.Height);
 
         if (points.Count == 1)
         {
+            var cx = ToX(points[0].X);
+            var cy = ToY(points[0].Y);
+            if (!float.IsFinite(cx) || !float.IsFinite(cy)) return;
             paint.Style = SKPaintStyle.Fill;
-            canvas.DrawCircle(ToX(points[0].X), ToY(points[0].Y), strokePx * 0.5f, paint);
+            canvas.DrawCircle(cx, cy, strokePx * 0.5f, paint);
+            paint.Style = SKPaintStyle.Stroke;
             return;
         }
 
+        paint.Style = SKPaintStyle.Stroke;
         using var builder = new SKPathBuilder();
-        builder.MoveTo(ToX(points[0].X), ToY(points[0].Y));
+        var x0 = ToX(points[0].X);
+        var y0 = ToY(points[0].Y);
+        if (!float.IsFinite(x0) || !float.IsFinite(y0)) return;
+        builder.MoveTo(x0, y0);
         for (var i = 1; i < points.Count - 1; i++)
         {
             var x1 = ToX(points[i].X);
             var y1 = ToY(points[i].Y);
             var x2 = ToX(points[i + 1].X);
             var y2 = ToY(points[i + 1].Y);
+            if (!float.IsFinite(x1) || !float.IsFinite(y1) || !float.IsFinite(x2) || !float.IsFinite(y2))
+                continue;
             builder.QuadTo(x1, y1, (x1 + x2) * 0.5f, (y1 + y2) * 0.5f);
         }
         var last = points[^1];
-        builder.LineTo(ToX(last.X), ToY(last.Y));
+        var lx = ToX(last.X);
+        var ly = ToY(last.Y);
+        if (float.IsFinite(lx) && float.IsFinite(ly))
+            builder.LineTo(lx, ly);
         using var path = builder.Detach();
-        canvas.DrawPath(path, paint);
+        if (path != null)
+            canvas.DrawPath(path, paint);
     }
 #else
     private Microsoft.UI.Xaml.Controls.Canvas? EnsureWindowsDrawingCanvas()
@@ -789,24 +1158,29 @@ public partial class ReaderPage
         return Math.Max(1.2, widthPt / Math.Max(1.0, pageW) * dest.Width * _zoom / scale);
     }
 
+    private Microsoft.UI.Xaml.Shapes.Polyline CreateWindowsInkPolyline(SKRect dest, double pageW, string colorKey, float widthPt)
+    {
+        var colorOpt = PdfDrawingEngine.GetColor(colorKey);
+        return new Microsoft.UI.Xaml.Shapes.Polyline
+        {
+            Stroke = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                Windows.UI.Color.FromArgb(235, colorOpt.R, colorOpt.G, colorOpt.B)),
+            StrokeThickness = PdfStrokeWidthToWindowsDip(dest, pageW, widthPt),
+            StrokeStartLineCap = Microsoft.UI.Xaml.Media.PenLineCap.Round,
+            StrokeEndLineCap = Microsoft.UI.Xaml.Media.PenLineCap.Round,
+            StrokeLineJoin = Microsoft.UI.Xaml.Media.PenLineJoin.Round,
+            IsHitTestVisible = false
+        };
+    }
+
     private void BeginWindowsLivePolyline(SKRect dest, double pageW, double pageH, double pdfX, double pdfY)
     {
         PdfDrawingHost.IsVisible = true;
         var canvas = EnsureWindowsDrawingCanvas();
         if (canvas == null) return;
         ClearWindowsLivePolyline();
-        var colorOpt = PdfDrawingEngine.GetColor(_pdfInkColorKey);
         var pt = PdfPointToWindowsDip(dest, pageW, pageH, pdfX, pdfY);
-        var poly = new Microsoft.UI.Xaml.Shapes.Polyline
-        {
-            Stroke = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                Windows.UI.Color.FromArgb(235, colorOpt.R, colorOpt.G, colorOpt.B)),
-            StrokeThickness = PdfStrokeWidthToWindowsDip(dest, pageW, _pdfInkWidthPt),
-            StrokeStartLineCap = Microsoft.UI.Xaml.Media.PenLineCap.Round,
-            StrokeEndLineCap = Microsoft.UI.Xaml.Media.PenLineCap.Round,
-            StrokeLineJoin = Microsoft.UI.Xaml.Media.PenLineJoin.Round,
-            IsHitTestVisible = false
-        };
+        var poly = CreateWindowsInkPolyline(dest, pageW, _pdfInkColorKey, _pdfInkWidthPt);
         poly.Points.Add(pt);
         poly.Points.Add(new Windows.Foundation.Point(pt.X + 0.2, pt.Y + 0.2));
         canvas.Children.Add(poly);
@@ -819,11 +1193,45 @@ public partial class ReaderPage
         _windowsLivePolyline.Points.Add(PdfPointToWindowsDip(dest, pageW, pageH, pdfX, pdfY));
     }
 
+    private void RebuildWindowsLivePolyline(SKRect dest, double pageW, double pageH, IReadOnlyList<PdfDrawingPoint> points)
+    {
+        if (_windowsLivePolyline == null) return;
+        var collection = _windowsLivePolyline.Points;
+        collection.Clear();
+        foreach (var p in points)
+            collection.Add(PdfPointToWindowsDip(dest, pageW, pageH, p.X, p.Y));
+        if (collection.Count == 1)
+        {
+            var only = collection[0];
+            collection.Add(new Windows.Foundation.Point(only.X + 0.2, only.Y + 0.2));
+        }
+    }
+
+    private void SplitWindowsLivePolyline(SKRect dest, double pageW, double pageH, PdfDrawingPoint bridgePoint, PdfDrawingPoint nextPoint)
+    {
+        var canvas = EnsureWindowsDrawingCanvas();
+        if (canvas == null) return;
+        if (_windowsLivePolyline != null)
+            _windowsFrozenLivePolylines.Add(_windowsLivePolyline);
+
+        var poly = CreateWindowsInkPolyline(dest, pageW, _pdfInkColorKey, _pdfInkWidthPt);
+        poly.Points.Add(PdfPointToWindowsDip(dest, pageW, pageH, bridgePoint.X, bridgePoint.Y));
+        poly.Points.Add(PdfPointToWindowsDip(dest, pageW, pageH, nextPoint.X, nextPoint.Y));
+        canvas.Children.Add(poly);
+        _windowsLivePolyline = poly;
+    }
+
     private void ClearWindowsLivePolyline()
     {
-        if (_windowsLivePolyline != null && _windowsDrawingCanvas != null)
-            _windowsDrawingCanvas.Children.Remove(_windowsLivePolyline);
+        if (_windowsDrawingCanvas != null)
+        {
+            if (_windowsLivePolyline != null)
+                _windowsDrawingCanvas.Children.Remove(_windowsLivePolyline);
+            foreach (var frozen in _windowsFrozenLivePolylines)
+                _windowsDrawingCanvas.Children.Remove(frozen);
+        }
         _windowsLivePolyline = null;
+        _windowsFrozenLivePolylines.Clear();
     }
 
     private void ScheduleWindowsPdfDrawingSync()
@@ -847,12 +1255,13 @@ public partial class ReaderPage
             if (_windowsDrawingCanvas != null && _windowsDrawingCanvas.Children.Count > 0)
                 _windowsDrawingCanvas.Children.Clear();
             _windowsLivePolyline = null;
+            _windowsFrozenLivePolylines.Clear();
             PdfDrawingHost.IsVisible = false;
             _lastWindowsDrawingKey = null;
             return;
         }
 
-        var hasAnyStrokes = _windowsLivePolyline != null;
+        var hasAnyStrokes = _windowsLivePolyline != null || _windowsFrozenLivePolylines.Count > 0;
         var keyParts = new System.Text.StringBuilder();
         keyParts.Append(FormattableString.Invariant($"{_zoom:F3}|{_panX:F1},{_panY:F1}|{CanvasPixelWidth:F0}x{CanvasPixelHeight:F0}|{_pdfDrawingRevision}"));
         foreach (var (pageIndex, rect) in _visiblePdfPageRects)
@@ -880,6 +1289,7 @@ public partial class ReaderPage
         if (canvas == null) return;
 
         var livePoly = _windowsLivePolyline;
+        var frozenPolys = _windowsFrozenLivePolylines.Count > 0 ? _windowsFrozenLivePolylines.ToArray() : null;
         canvas.Children.Clear();
 
         foreach (var (pageIndex, rect) in _visiblePdfPageRects)
@@ -889,17 +1299,7 @@ public partial class ReaderPage
             foreach (var stroke in state.Strokes)
             {
                 if (stroke.Points.Count == 0) continue;
-                var colorOpt = PdfDrawingEngine.GetColor(stroke.ColorKey);
-                var poly = new Microsoft.UI.Xaml.Shapes.Polyline
-                {
-                    Stroke = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                        Windows.UI.Color.FromArgb(235, colorOpt.R, colorOpt.G, colorOpt.B)),
-                    StrokeThickness = PdfStrokeWidthToWindowsDip(rect, state.PageWidth, stroke.WidthPt),
-                    StrokeStartLineCap = Microsoft.UI.Xaml.Media.PenLineCap.Round,
-                    StrokeEndLineCap = Microsoft.UI.Xaml.Media.PenLineCap.Round,
-                    StrokeLineJoin = Microsoft.UI.Xaml.Media.PenLineJoin.Round,
-                    IsHitTestVisible = false
-                };
+                var poly = CreateWindowsInkPolyline(rect, state.PageWidth, stroke.ColorKey, stroke.WidthPt);
                 foreach (var pt in stroke.Points)
                     poly.Points.Add(PdfPointToWindowsDip(rect, state.PageWidth, state.PageHeight, pt.X, pt.Y));
                 if (stroke.Points.Count == 1)
@@ -911,6 +1311,11 @@ public partial class ReaderPage
             }
         }
 
+        if (frozenPolys != null)
+        {
+            foreach (var frozen in frozenPolys)
+                canvas.Children.Add(frozen);
+        }
         if (livePoly != null)
             canvas.Children.Add(livePoly);
     }
@@ -926,6 +1331,7 @@ public partial class ReaderPage
 #if WINDOWS
         if (_windowsDrawingCanvas != null) _windowsDrawingCanvas.Children.Clear();
         _windowsLivePolyline = null;
+        _windowsFrozenLivePolylines.Clear();
         if (PdfDrawingHost != null) PdfDrawingHost.IsVisible = false;
 #endif
     }

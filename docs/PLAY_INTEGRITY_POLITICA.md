@@ -138,7 +138,7 @@ Cuando varias señales reportan riesgo simultáneamente, el motor de políticas 
 
 ## 5. Lista de verificación en pista de pruebas internas (Fase 6)
 
-1. **Firmar el AAB oficial `2.1.5` (`ApplicationVersion = 10`)** con el keystore de subida fuera del repositorio siguiendo exactamente el bloque **AAB oficial para Google Play** de `REGLAS_DE_COMPILACION.md`, y subirlo a **Google Play Console → Probar y publicar → Pruebas → Pruebas internas**.
+1. **Firmar el AAB oficial `2.2.0` (`ApplicationVersion = 10`)** con el keystore de subida fuera del repositorio siguiendo exactamente el bloque **AAB oficial para Google Play** de `REGLAS_DE_COMPILACION.md`, y subirlo a **Google Play Console → Probar y publicar → Pruebas → Pruebas internas**.
 2. **Configurar respuestas personalizadas de Play Integrity** en Google Play Console → **Protegido con Play → API de Play Integrity → Configuración → Pruebas** añadiendo tu cuenta de Gmail de pruebas.
 3. **Instalar/actualizar `app.nebulareader.mobile` v10 desde el enlace de pruebas internas en el teléfono** (sin desinstalar ni mezclar con `app.nebulareader.pruebas`) y validar desde **Configuración → Seguridad e integridad → Revalidar ahora** y al descargar etiquetas los **7 escenarios**:
    1. **Licencia:** `LICENSED` (insignia *Verificado*) vs. `UNLICENSED` (abre diálogo nativo `GET_LICENSED`; al cancelar ofrece *Reintentar*, *Abrir Google Play* y *Continuar lectura local*).
@@ -149,7 +149,7 @@ Cuando varias señales reportan riesgo simultáneamente, el motor de políticas 
    6. **Play Protect:** `NO_ISSUES` vs. `HIGH_RISK` (aviso *Amenaza detectada por Play Protect* con acceso a Google Play).
    7. **Riesgo de acceso a apps:** vacío vs. `UNKNOWN_CAPTURING` (abre diálogo nativo `CLOSE_UNKNOWN_ACCESS_RISK` y revalida al completarlo).
 4. **Lectura sin conexión y convivencia:** activar modo avión tras una verificación válida y abrir PDF/EPUB/CBZ locales sin errores; confirmar con `adb shell pm path` la convivencia simultánea de `app.nebulareader.mobile` y `app.nebulareader.pruebas`.
-5. **Confirmar tráfico en Play Console:** verificar en **Protegido con Play → API de Play Integrity** que se registren solicitudes reales en los **7 de 7 servicios activos** antes de promover `2.1.5` (v10) a producción.
+5. **Confirmar tráfico en Play Console:** verificar en **Protegido con Play → API de Play Integrity** que se registren solicitudes reales en los **7 de 7 servicios activos** antes de promover `2.2.0` (v10) a producción.
 
 ---
 

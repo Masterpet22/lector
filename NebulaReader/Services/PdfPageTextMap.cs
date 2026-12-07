@@ -31,9 +31,12 @@ public sealed class PdfPageTextMap
         Words = mapped;
     }
 
-    public static PdfPageTextMap FromOcr(double width, double height, PdfOcrResult result) =>
-        new(width, height, result.Lines.SelectMany(line => line.Words.Select(word =>
+    public static PdfPageTextMap FromOcr(double width, double height, PdfOcrResult result)
+    {
+        var ordered = PdfOcrPageComposer.OrderReadingLines(result.Lines, width);
+        return new(width, height, ordered.SelectMany(line => line.Words.Select(word =>
             (word.Text, word.Left, word.Bottom, word.Right, word.Top))).ToArray());
+    }
 
     public (int Start, int Length, string Text)? Selection(int firstWord, int lastWord)
     {
@@ -52,15 +55,24 @@ public sealed class PdfPageTextMap
     {
         var best = -1;
         var distance = double.MaxValue;
+        var bestCenterDist = double.MaxValue;
         for (var i = 0; i < Words.Count; i++)
         {
             var word = Words[i];
             var dx = Math.Max(Math.Max(word.Left - x, 0), x - word.Right);
             var dy = Math.Max(Math.Max(word.Bottom - y, 0), y - word.Top);
             var d = dx * dx + dy * dy;
-            if (d >= distance) continue;
-            distance = d;
-            best = i;
+            if (d > distance + 1e-6) continue;
+            var cdx = (word.Left + word.Right) * 0.5 - x;
+            var cdy = (word.Bottom + word.Top) * 0.5 - y;
+            var centerDist = cdx * cdx + cdy * cdy;
+            if (best < 0 || d + 1e-6 < distance ||
+                (Math.Abs(d - distance) <= 1e-6 && centerDist < bestCenterDist))
+            {
+                distance = d;
+                bestCenterDist = centerDist;
+                best = i;
+            }
         }
         return best;
     }

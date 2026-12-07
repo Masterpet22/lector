@@ -18,6 +18,7 @@ public partial class SettingsPage : ContentPage
         SafeAreaEdges = new Microsoft.Maui.SafeAreaEdges(Microsoft.Maui.SafeAreaRegions.Container);
 #endif
         BindingContext = viewModel;
+        TextFontPicker.ApplySystemTypeface(SelectedTextFontLabelView);
         TextPreviewWeb.Loaded += (_, _) => RefreshTextPreviewFont();
         ViewModel.PropertyChanged += (_, args) =>
         {
@@ -72,8 +73,9 @@ public partial class SettingsPage : ContentPage
             ViewModel.TextPreviewSize)
     };
 
-    private enum ChoiceKind { LayoutMode, PageFitMode, TagLanguage }
+    private enum ChoiceKind { TextFont, LayoutMode, PageFitMode, TagLanguage }
 
+    private async void OnTextFontClicked(object sender, EventArgs e) => await ShowChoicesAsync(ChoiceKind.TextFont);
     private async void OnLayoutModeClicked(object sender, EventArgs e) => await ShowChoicesAsync(ChoiceKind.LayoutMode);
     private async void OnPageFitModeClicked(object sender, EventArgs e) => await ShowChoicesAsync(ChoiceKind.PageFitMode);
     private async void OnTagLanguageClicked(object sender, EventArgs e) => await ShowChoicesAsync(ChoiceKind.TagLanguage);
@@ -82,6 +84,7 @@ public partial class SettingsPage : ContentPage
     {
         var title = kind switch
         {
+            ChoiceKind.TextFont => "Fuente inicial",
             ChoiceKind.LayoutMode => "Modo de vista",
             ChoiceKind.PageFitMode => "Ajuste de página",
             _ => "Idioma de las etiquetas"
@@ -89,19 +92,26 @@ public partial class SettingsPage : ContentPage
 
         var options = kind switch
         {
+            ChoiceKind.TextFont => ViewModel.TextFontOptions,
             ChoiceKind.LayoutMode => ViewModel.LayoutModeOptions,
             ChoiceKind.PageFitMode => ViewModel.PageFitModeOptions,
             _ => ViewModel.TagLanguageOptions.Select(option => option.Name).ToArray()
         };
         var selectedIndex = kind switch
         {
+            ChoiceKind.TextFont => ViewModel.SelectedTextFontIndex,
             ChoiceKind.LayoutMode => ViewModel.SelectedLayoutModeIndex,
             ChoiceKind.PageFitMode => ViewModel.SelectedPageFitModeIndex,
             _ => ViewModel.TagLanguageOptions.ToList().IndexOf(ViewModel.SelectedTagLanguage!)
         };
 
         var dialogOptions = options
-            .Select((label, index) => new NebulaDialogOption(label, index.ToString()))
+            .Select((label, index) => new NebulaDialogOption(
+                label,
+                index.ToString(),
+                FontFamily: kind == ChoiceKind.TextFont
+                    ? TextFontCatalog.GetUiFontFamily(TextFontCatalog.FamilyAt(index))
+                    : null))
             .ToArray();
         var chosen = await NebulaDialog.ShowActionSheetAsync(
             this,
@@ -119,6 +129,9 @@ public partial class SettingsPage : ContentPage
     {
         switch (kind)
         {
+            case ChoiceKind.TextFont:
+                ViewModel.SelectedTextFontIndex = index;
+                break;
             case ChoiceKind.LayoutMode:
                 ViewModel.SelectedLayoutModeIndex = index;
                 break;
@@ -150,6 +163,7 @@ public partial class SettingsPage : ContentPage
         SettingsContainer.Padding = compact ? new Thickness(10, 10) : new Thickness(20, 18);
         var panelPadding = compact ? new Thickness(14) : new Thickness(20);
         AppearancePanel.Padding = panelPadding;
+        TextDefaultsPanel.Padding = panelPadding;
         LayoutPanel.Padding = panelPadding;
         WindowPanel.Padding = panelPadding;
         OnlineTagsPanel.Padding = panelPadding;

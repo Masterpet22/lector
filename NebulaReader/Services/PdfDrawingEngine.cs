@@ -23,16 +23,26 @@ public sealed record PdfInkThicknessOption(
     string Label,
     float WidthPt);
 
+public enum PdfAppendPointStatus
+{
+    Ignored,
+    Appended,
+    AppendedAfterSimplify,
+    SplitRequired
+}
+
 /// <summary>Pure ink palette, compact JSON serialization, decimation, hit-testing/eraser, and undo/redo for PDF drawings.</summary>
 public static class PdfDrawingEngine
 {
     public const string DefaultColorKey = "red";
     public const float DefaultWidthPt = 3.0f;
-    public const int MaxStrokesPerPage = 400;
-    public const int MaxPointsPerStroke = 600;
-    public const int MaxStrokesJsonLength = 524_288;
+    public const int MaxStrokesPerPage = 800;
+    public const int MaxPointsPerStroke = 1200;
+    public const int MaxStrokesJsonLength = 2_097_152;
     public const int MaxCachedPages = 12;
     public const double MinPointDistancePt = 1.2;
+    public const double LiveSimplifyEpsilonPt = 0.65;
+    public const double CommitSimplifyEpsilonPt = 0.45;
 
     public static IReadOnlyList<PdfInkColorOption> Palette { get; } =
     [
@@ -100,6 +110,111 @@ public static class PdfDrawingEngine
         }
         points.Add(new PdfDrawingPoint(x, y));
         return true;
+    }
+
+    /// <summary>
+    /// Appends a point to a long continuous stroke without ever abruptly dropping user input.
+    /// When the stroke reaches <see cref="MaxPointsPerStroke"/>, it simplifies redundant collinear vertices
+    /// in place first; if the stroke is still dense, returns <see cref="PdfAppendPointStatus.SplitRequired"/>
+    /// so the caller can seamlessly chain a continuation segment starting from the exact last point.
+    /// </summary>
+    public static PdfAppendPointStatus TryAppendPointWithContinuation(
+        List<PdfDrawingPoint> points,
+        double pdfX,
+        double pdfY,
+        double pageWidth,
+        double pageHeight,
+        out PdfDrawingPoint clampedPoint,
+        double minDistancePt = MinPointDistancePt)
+    {
+        clampedPoint = default!;
+        if (!double.IsFinite(pdfX) || !double.IsFinite(pdfY) || pageWidth <= 0 || pageHeight <= 0)
+            return PdfAppendPointStatus.Ignored;
+
+        var x = Math.Clamp(pdfX, 0, pageWidth);
+        var y = Math.Clamp(pdfY, 0, pageHeight);
+        if (points.Count > 0)
+        {
+            var last = points[^1];
+            var dx = x - last.X;
+            var dy = y - last.Y;
+            if (dx * dx + dy * dy < minDistancePt * minDistancePt)
+                return PdfAppendPointStatus.Ignored;
+        }
+
+        clampedPoint = new PdfDrawingPoint(x, y);
+        if (points.Count < MaxPointsPerStroke)
+        {
+            points.Add(clampedPoint);
+            return PdfAppendPointStatus.Appended;
+        }
+
+        var simplified = SimplifyPoints(points, LiveSimplifyEpsilonPt);
+        if (simplified.Count <= (MaxPointsPerStroke * 3) / 4)
+        {
+            points.Clear();
+            points.AddRange(simplified);
+            points.Add(clampedPoint);
+            return PdfAppendPointStatus.AppendedAfterSimplify;
+        }
+
+        return PdfAppendPointStatus.SplitRequired;
+    }
+
+    /// <summary>
+    /// Iterative Ramer–Douglas–Peucker polyline simplification in PDF points.
+    /// Preserves the exact start and end points and never uses recursion.
+    /// </summary>
+    public static List<PdfDrawingPoint> SimplifyPoints(
+        IReadOnlyList<PdfDrawingPoint> points,
+        double epsilonPt = CommitSimplifyEpsilonPt)
+    {
+        var count = points.Count;
+        if (count <= 2 || !double.IsFinite(epsilonPt) || epsilonPt <= 0)
+            return [.. points];
+
+        var keep = new bool[count];
+        keep[0] = true;
+        keep[count - 1] = true;
+
+        var epsSq = epsilonPt * epsilonPt;
+        var stack = new Stack<(int Start, int End)>();
+        stack.Push((0, count - 1));
+
+        while (stack.Count > 0)
+        {
+            var (start, end) = stack.Pop();
+            if (end - start <= 1) continue;
+
+            var a = points[start];
+            var b = points[end];
+            var maxDistSq = -1.0;
+            var maxIndex = -1;
+
+            for (var i = start + 1; i < end; i++)
+            {
+                var dSq = PointToSegmentDistanceSq(points[i].X, points[i].Y, a.X, a.Y, b.X, b.Y);
+                if (dSq > maxDistSq)
+                {
+                    maxDistSq = dSq;
+                    maxIndex = i;
+                }
+            }
+
+            if (maxIndex > start && maxDistSq > epsSq)
+            {
+                keep[maxIndex] = true;
+                stack.Push((start, maxIndex));
+                stack.Push((maxIndex, end));
+            }
+        }
+
+        var result = new List<PdfDrawingPoint>(count);
+        for (var i = 0; i < count; i++)
+        {
+            if (keep[i]) result.Add(points[i]);
+        }
+        return result;
     }
 
     /// <summary>Returns strokes not intersecting the circular eraser brush at (pdfX, pdfY).</summary>
@@ -176,17 +291,52 @@ public static class PdfDrawingEngine
     public static string SerializeStrokes(IReadOnlyList<PdfInkStroke> strokes)
     {
         if (strokes == null || strokes.Count == 0) return "[]";
-        var list = new List<SerializedStroke>(Math.Min(strokes.Count, MaxStrokesPerPage));
+
+        var json = SerializeStrokeList(strokes, simplifyEpsilonPt: 0);
+        if (json.Length <= MaxStrokesJsonLength) return json;
+
+        // Progressively simplify strokes so persisted payloads always remain loadable.
+        ReadOnlySpan<double> fallbackEpsilons = [0.9, 1.6, 2.8, 5.0];
+        foreach (var eps in fallbackEpsilons)
+        {
+            json = SerializeStrokeList(strokes, simplifyEpsilonPt: eps);
+            if (json.Length <= MaxStrokesJsonLength) return json;
+        }
+
+        // Absolute safety bound: trim trailing strokes if even aggressively simplified payload exceeds limit.
+        var cap = Math.Min(strokes.Count, MaxStrokesPerPage);
+        while (cap > 1)
+        {
+            cap = (cap * 3) / 4;
+            json = SerializeStrokeList(strokes, simplifyEpsilonPt: 5.0, maxStrokes: cap);
+            if (json.Length <= MaxStrokesJsonLength) return json;
+        }
+        return "[]";
+    }
+
+    private static string SerializeStrokeList(
+        IReadOnlyList<PdfInkStroke> strokes,
+        double simplifyEpsilonPt,
+        int maxStrokes = MaxStrokesPerPage)
+    {
+        var list = new List<SerializedStroke>(Math.Min(strokes.Count, maxStrokes));
         foreach (var stroke in strokes)
         {
-            if (list.Count >= MaxStrokesPerPage) break;
+            if (list.Count >= maxStrokes) break;
             if (stroke.Points.Count == 0) continue;
-            var count = Math.Min(stroke.Points.Count, MaxPointsPerStroke);
+
+            IReadOnlyList<PdfDrawingPoint> sourcePoints = stroke.Points;
+            if (simplifyEpsilonPt > 0 && sourcePoints.Count > 2)
+                sourcePoints = SimplifyPoints(sourcePoints, simplifyEpsilonPt);
+            if (sourcePoints.Count > MaxPointsPerStroke)
+                sourcePoints = FitPointsWithinLimit(sourcePoints, MaxPointsPerStroke);
+
+            var count = Math.Min(sourcePoints.Count, MaxPointsPerStroke);
             var flat = new double[count * 2];
             for (var i = 0; i < count; i++)
             {
-                flat[i * 2] = Math.Round(stroke.Points[i].X, 1);
-                flat[i * 2 + 1] = Math.Round(stroke.Points[i].Y, 1);
+                flat[i * 2] = Math.Round(sourcePoints[i].X, 1);
+                flat[i * 2 + 1] = Math.Round(sourcePoints[i].Y, 1);
             }
             list.Add(new SerializedStroke
             {
@@ -196,6 +346,29 @@ public static class PdfDrawingEngine
             });
         }
         return JsonSerializer.Serialize(list);
+    }
+
+    private static IReadOnlyList<PdfDrawingPoint> FitPointsWithinLimit(
+        IReadOnlyList<PdfDrawingPoint> points,
+        int maxPoints)
+    {
+        if (points.Count <= maxPoints) return points;
+        var eps = LiveSimplifyEpsilonPt;
+        var current = points;
+        for (var attempt = 0; attempt < 5 && current.Count > maxPoints; attempt++)
+        {
+            current = SimplifyPoints(current, eps);
+            eps *= 2.0;
+        }
+        if (current.Count <= maxPoints) return current;
+
+        // Uniform decimation preserving first and last point.
+        var sampled = new List<PdfDrawingPoint>(maxPoints);
+        var step = (current.Count - 1) / (double)(maxPoints - 1);
+        for (var i = 0; i < maxPoints - 1; i++)
+            sampled.Add(current[(int)Math.Round(i * step)]);
+        sampled.Add(current[^1]);
+        return sampled;
     }
 
     public static IReadOnlyList<PdfInkStroke> DeserializeStrokes(string? json)

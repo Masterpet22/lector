@@ -22,7 +22,15 @@ public static class MauiProgram
             {
                 fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
                 fonts.AddFont("OpenSans-Semibold.ttf", "OpenSansSemibold");
+                fonts.AddFont("Literata-Regular.ttf", "Literata");
+                fonts.AddFont("Merriweather-Regular.ttf", "Merriweather");
+                fonts.AddFont("Inter-Regular.ttf", "Inter");
+                fonts.AddFont("AtkinsonHyperlegible-Regular.ttf", "AtkinsonHyperlegible");
+                fonts.AddFont("OpenDyslexic-Regular.otf", "OpenDyslexic");
+                fonts.AddFont("JetBrainsMono-Regular.ttf", "JetBrainsMono");
             });
+
+        TextFontCatalog.FontAssetLoader = LoadBundledFontBytes;
 
 #if WINDOWS
         builder.ConfigureLifecycleEvents(events => events.AddWindows(windows =>
@@ -98,5 +106,32 @@ public static class MauiProgram
 #endif
 
         return builder.Build();
+    }
+
+    private static byte[]? LoadBundledFontBytes(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return null;
+        try
+        {
+#if ANDROID
+            using var stream = Android.App.Application.Context.Assets?.Open(fileName);
+            if (stream == null) return null;
+            using var memory = new MemoryStream();
+            stream.CopyTo(memory);
+            return memory.ToArray();
+#elif WINDOWS
+            var direct = Path.Combine(AppContext.BaseDirectory, fileName);
+            if (File.Exists(direct)) return File.ReadAllBytes(direct);
+            var nested = Path.Combine(AppContext.BaseDirectory, "Resources", "Fonts", fileName);
+            if (File.Exists(nested)) return File.ReadAllBytes(nested);
+            return null;
+#else
+            return null;
+#endif
+        }
+        catch
+        {
+            return null;
+        }
     }
 }

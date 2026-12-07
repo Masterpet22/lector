@@ -142,7 +142,7 @@ En Android, utiliza los gestos táctiles del visor para ampliar y desplazar la p
 
 El proyecto declara Android API 24 y Windows 10, versión 1809, como mínimos de plataforma. Los destinos de compilación son `net10.0-android` y `net10.0-windows10.0.19041.0`; este último solo se agrega al compilar desde Windows. La compatibilidad de ejecución también depende de los requisitos de las bibliotecas nativas utilizadas.
 
-Consulta [Herramientas de desarrollo](HERRAMIENTAS_DE_DESARROLLO.md) para más detalles del entorno.
+Consulta [Herramientas de desarrollo](docs/HERRAMIENTAS_DE_DESARROLLO.md) para más detalles del entorno.
 
 ### Preparar el entorno
 
@@ -205,6 +205,7 @@ La suite utiliza xUnit e incluye pruebas de orden natural, lectura CBZ, extracci
 | [Platforms/](NebulaReader/Platforms/) | Integraciones nativas de Android y Windows. |
 | [Resources/](NebulaReader/Resources/) | Iconos, imágenes, fuentes y estilos. |
 | [NebulaReader.Tests/](NebulaReader.Tests/) | Pruebas del núcleo y escenarios de estrés. |
+| [docs/](docs/) | Documentación técnica, plan de desarrollo, reglas de compilación, desarrollo, diseño y Play Integrity. |
 
 Las dependencias principales son CommunityToolkit.Mvvm, SharpCompress, SkiaSharp y sqlite-net-pcl. Las versiones se declaran en [NebulaReader.csproj](NebulaReader/NebulaReader.csproj).
 
@@ -214,7 +215,11 @@ La biblioteca y el progreso se almacenan en `nebulareader_library.db3`, dentro d
 
 ## Documentación adicional
 
-- [Configuración y herramientas para Android](HERRAMIENTAS_ANDROID.md).
-- [Plan de desarrollo y seguimiento de fases](PLAN_DE_DESARROLLO.md).
+- [Plan de desarrollo y seguimiento de fases](docs/PLAN_DE_DESARROLLO.md).
+- [Reglas de compilación, firma y canales](docs/REGLAS_DE_COMPILACION.md).
+- [Reglas de desarrollo y cumplimiento con Google Play Console](docs/REGLAS_DE_DESARROLLO.md).
+- [Reglas de diseño visual e iconografía (Nebula Dark Neon)](docs/REGLAS_DE_DISEÑO.md).
+- [Política y matriz de los 7 servicios de Play Integrity](docs/PLAY_INTEGRITY_POLITICA.md).
+- [Herramientas de desarrollo y auditoría local](docs/HERRAMIENTAS_DE_DESARROLLO.md).
 
 La configuración vigente de compilación se encuentra en [NebulaReader.csproj](NebulaReader/NebulaReader.csproj). El plan distingue las mejoras implementadas de las tareas y validaciones pendientes.

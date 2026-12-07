@@ -940,7 +940,7 @@ public partial class ReaderPage
             PdfTop = boxes.Max(b => b.Top)
         };
         await _pdfDatabase.SaveTextHighlightAsync(created);
-        _pdfHighlights.Add(created);
+        _pdfHighlights = [.. _pdfHighlights, created];
 #if WINDOWS
         _windowsOverlayRevision++;
 #endif
@@ -962,7 +962,7 @@ public partial class ReaderPage
         if (target == null) return;
 
         await _pdfDatabase.DeleteTextHighlightAsync(book.Id, target.Id);
-        _pdfHighlights.RemoveAll(h => h.Id == target.Id);
+        _pdfHighlights = _pdfHighlights.Where(h => h.Id != target.Id).ToList();
 #if WINDOWS
         _windowsOverlayRevision++;
 #endif

@@ -16,10 +16,13 @@ R8_JSON = "BUNDLE-METADATA/com.android.tools/r8.json"
 MAPPING = "BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map"
 SYMBOL_PREFIX = "BUNDLE-METADATA/com.android.tools.build.debugsymbols/"
 DEX_PREFIX = "base/dex/"
+EXPECTED_ABIS = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
 WINDOW_SETTERS = (
     "Landroid/view/Window;.setStatusBarColor:",
     "Landroid/view/Window;.setNavigationBarColor:",
 )
+CUTOUT_MODE_FIELD = "Landroid/view/WindowManager$LayoutParams;.layoutInDisplayCutoutMode:I"
+SECURE_STORAGE_SCHEME = "Landroidx/security/crypto/EncryptedSharedPreferences$PrefKeyEncryptionScheme;"
 
 
 def find_dexdump(explicit: str | None) -> Path:
@@ -71,7 +74,9 @@ def count_mapping(mapping: str) -> tuple[int, int, int, int]:
     return classes, renamed_classes, methods, renamed_methods
 
 
-def inspect_dex(dexdump: Path, dex_path: Path) -> tuple[set[str], bool, list[tuple[str, str, str, bool]], int]:
+def inspect_dex(
+    dexdump: Path, dex_path: Path
+) -> tuple[set[str], bool, list[tuple[str, str, str, bool]], int, list[tuple[str, str]]]:
     process = subprocess.Popen(
         [str(dexdump), "-d", str(dex_path)],
         stdout=subprocess.PIPE,
@@ -81,9 +86,10 @@ def inspect_dex(dexdump: Path, dex_path: Path) -> tuple[set[str], bool, list[tup
     )
     assert process.stdout is not None
     descriptors: set[str] = set()
-    edge_enable = False
+    decor_fits_false = False
     window_calls: list[tuple[str, str, str, bool]] = []
     window_compat_uses = 0
+    short_edges_writes: list[tuple[str, str]] = []
     current_class = current_method = ""
     recent_instructions: list[str] = []
 
@@ -100,10 +106,14 @@ def inspect_dex(dexdump: Path, dex_path: Path) -> tuple[set[str], bool, list[tup
             if len(recent_instructions) > 32:
                 recent_instructions.pop(0)
 
-        if "invoke-" in line and "Landroidx/activity/EdgeToEdge;.enable:" in line:
-            edge_enable = True
+        if "invoke-" in line and "Landroidx/core/view/WindowCompat;.setDecorFitsSystemWindows:" in line:
+            decor_fits_false = True
         if "invoke-" in line and "Landroidx/core/view/WindowCompat;.enableEdgeToEdge:" in line:
             window_compat_uses += 1
+        if "iput" in line and CUTOUT_MODE_FIELD in line:
+            recent = "".join(recent_instructions[-6:])
+            if "const/4" in recent and "#int 1" in recent:
+                short_edges_writes.append((current_class, current_method))
         if "invoke-" in line and any(setter in line for setter in WINDOW_SETTERS):
             recent = "".join(recent_instructions)
             guarded = "#int 35" in recent and "if-ge" in recent
@@ -113,7 +123,7 @@ def inspect_dex(dexdump: Path, dex_path: Path) -> tuple[set[str], bool, list[tup
     stderr = process.stderr.read() if process.stderr is not None else ""
     if process.wait() != 0:
         raise RuntimeError(f"dexdump falló: {stderr.strip()}")
-    return descriptors, edge_enable, window_calls, window_compat_uses
+    return descriptors, decor_fits_false, window_calls, window_compat_uses, short_edges_writes
 
 
 def main() -> int:
@@ -137,6 +147,19 @@ def main() -> int:
         symbols = sorted(name for name in names if name.startswith(SYMBOL_PREFIX) and name.endswith(".sym"))
         if not symbols:
             failures.append("Faltan los símbolos nativos .sym")
+        actual_abis = sorted(
+            {
+                name.split("/")[2]
+                for name in names
+                if name.startswith("base/lib/") and name.endswith("/libxamarin-app.so")
+            }
+        )
+        if tuple(actual_abis) != EXPECTED_ABIS:
+            failures.append(f"ABI esperadas {EXPECTED_ABIS}, encontradas {tuple(actual_abis)}")
+        for abi in EXPECTED_ABIS:
+            expected_sym = f"{SYMBOL_PREFIX}{abi}/libxamarin-app.so.sym"
+            if expected_sym not in names:
+                failures.append(f"Faltan símbolos nativos para {abi}: {expected_sym}")
         dex_names = sorted(name for name in names if name.startswith(DEX_PREFIX) and name.endswith(".dex"))
         if not dex_names:
             failures.append("Faltan los archivos DEX")
@@ -160,25 +183,35 @@ def main() -> int:
         if obfuscation < args.min_obfuscation:
             failures.append(f"Ofuscación {obfuscation:.2f}% < {args.min_obfuscation:.2f}%")
 
-        mapping_counts = count_mapping(bundle.read(MAPPING).decode("utf-8", errors="replace"))
+        mapping_text = bundle.read(MAPPING).decode("utf-8", errors="replace")
+        mapping_counts = count_mapping(mapping_text)
+        has_edge_to_edge_api28 = "androidx.activity.EdgeToEdgeApi28" in mapping_text
         dex_bytes = 0
         descriptors: set[str] = set()
-        edge_enable = False
+        decor_fits_false = False
         window_calls: list[tuple[str, str, str, bool]] = []
         window_compat_uses = 0
+        short_edges_writes: list[tuple[str, str]] = []
         for name in dex_names:
             data = bundle.read(name)
             dex_bytes += len(data)
             dex_path = Path(temp_dir) / Path(name).name
             dex_path.write_bytes(data)
-            classes, edge, calls, compat_uses = inspect_dex(dexdump, dex_path)
+            classes, decor_fits, calls, compat_uses, short_edges = inspect_dex(dexdump, dex_path)
             descriptors.update(classes)
-            edge_enable |= edge
+            decor_fits_false |= decor_fits
             window_calls.extend(calls)
             window_compat_uses += compat_uses
+            short_edges_writes.extend(short_edges)
 
-        if not edge_enable:
-            failures.append("No hay referencia DEX a EdgeToEdge.enable")
+        if not decor_fits_false:
+            failures.append("No hay referencia DEX a WindowCompat.setDecorFitsSystemWindows")
+        if has_edge_to_edge_api28:
+            failures.append("proguard.map aún contiene androidx.activity.EdgeToEdgeApi28 (SHORT_EDGES)")
+        if short_edges_writes:
+            failures.append(f"Se detectaron escrituras SHORT_EDGES (#1) en DEX: {short_edges_writes}")
+        if SECURE_STORAGE_SCHEME not in descriptors:
+            failures.append("R8 eliminó u ofuscó EncryptedSharedPreferences$PrefKeyEncryptionScheme (rompe SecureStorage)")
         if "Lcom/google/android/material/sidesheet/SheetDialog;" in descriptors:
             failures.append("R8 conservó SheetDialog")
         for owner, method, setter, guarded in window_calls:
@@ -188,6 +221,7 @@ def main() -> int:
             failures.append("El DEX invoca WindowCompat.enableEdgeToEdge, que conserva setters obsoletos")
 
         print(f"AAB: {args.aab}")
+        print(f"ABI ({len(actual_abis)}/4): {', '.join(actual_abis)}")
         print(f"DEX: {len(dex_names)} archivo(s), {dex_bytes:,} bytes sin comprimir")
         print(f"R8: ofuscación {obfuscation:.2f}%; optimización y reducción activas")
         class_percent = 100 * mapping_counts[1] / mapping_counts[0] if mapping_counts[0] else 0
@@ -195,7 +229,8 @@ def main() -> int:
         print(f"Mapping: {mapping_counts[1]:,}/{mapping_counts[0]:,} clases ({class_percent:.2f}%) y "
               f"{mapping_counts[3]:,}/{mapping_counts[2]:,} entradas de métodos ({method_percent:.2f}%) renombradas")
         print("Símbolos nativos:", ", ".join(Path(name).parent.name for name in symbols))
-        print("EdgeToEdge.enable: presente; SheetDialog: ausente")
+        print(f"WindowCompat.setDecorFitsSystemWindows: presente; EdgeToEdgeApi28: ausente; escrituras SHORT_EDGES: {len(short_edges_writes)}")
+        print("EncryptedSharedPreferences$PrefKeyEncryptionScheme: preservado; SheetDialog: ausente")
         for owner, method, setter, guarded in window_calls:
             print(f"  {owner}.{method} -> {setter}: {'API < 35' if guarded else 'sin guarda detectada'}")
         print("Invocaciones a WindowCompat.enableEdgeToEdge:", window_compat_uses)

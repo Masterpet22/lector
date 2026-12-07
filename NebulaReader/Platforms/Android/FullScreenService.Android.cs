@@ -17,6 +17,7 @@ public sealed partial class FullScreenService
 
             var decorView = window.DecorView;
             WindowCompat.SetDecorFitsSystemWindows(window, false);
+            AndroidEdgeToEdge.ApplyDarkSystemBarAppearance(window);
             var controller = WindowCompat.GetInsetsController(window, decorView);
             if (controller == null)
             {
@@ -32,7 +33,8 @@ public sealed partial class FullScreenService
             {
                 controller.Show(WindowInsetsCompat.Type.SystemBars());
             }
+
+            AndroidSafeArea.RequestRefresh(window);
         });
     }
 }
-

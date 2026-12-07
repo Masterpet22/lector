@@ -252,10 +252,16 @@ public partial class LibraryViewModel : BaseViewModel
         [LibraryBrowseService.AllTags, LibraryBrowseService.Untagged];
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedTagFilterLabel))]
     public partial TagFilterOption? SelectedTagFilter { get; set; } = LibraryBrowseService.AllTags;
 
+    public string SelectedTagFilterLabel => SelectedTagFilter?.Label ?? LibraryBrowseService.AllTags.Label;
+
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedGroupingLabel))]
     public partial int SelectedGroupingIndex { get; set; }
+
+    public string SelectedGroupingLabel => GroupingOptions.ElementAtOrDefault(SelectedGroupingIndex) ?? GroupingOptions[0];
 
     private bool HasTagFilter => SelectedTagFilter?.Tag != null || SelectedTagFilter?.WithoutTags == true;
     private bool _updatingTagOptions;
@@ -291,10 +297,16 @@ public partial class LibraryViewModel : BaseViewModel
     public partial string SearchText { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedFormatLabel))]
     public partial int SelectedFormatIndex { get; set; }
 
+    public string SelectedFormatLabel => FormatOptions.ElementAtOrDefault(SelectedFormatIndex) ?? FormatOptions[0];
+
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedStatusLabel))]
     public partial int SelectedStatusIndex { get; set; }
+
+    public string SelectedStatusLabel => StatusOptions.ElementAtOrDefault(SelectedStatusIndex) ?? StatusOptions[0];
 
     public bool HasActiveFilters => !string.IsNullOrWhiteSpace(SearchText) ||
         SelectedFormatIndex > 0 || SelectedStatusIndex > 0 || HasTagFilter;

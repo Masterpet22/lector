@@ -447,7 +447,8 @@ public partial class ReaderPage : ContentPage
         // Icon buttons leave room for the title on the same row at phone widths.
         ReadingOptionsPanel.Margin = new Thickness(safe.Left, 8 + safe.Top, 8 + safe.Right, 8 + safe.Bottom);
         ReadingOptionsPanel.WidthRequest = Math.Min(340, Math.Max(0, width - safe.Left - safe.Right - 16));
-        BookmarksPanel.Margin = new Thickness(safe.Left, safe.Top, safe.Right, safe.Bottom);
+        BookmarksPanel.Margin = Thickness.Zero;
+        BookmarksPanel.Padding = new Thickness(14 + safe.Left, 12 + safe.Top, 14 + safe.Right, 12 + safe.Bottom);
         PdfSearchHost.Margin = new Thickness(8 + safe.Left, (isCompactHeight ? 58 : 72) + safe.Top, 8 + safe.Right, 0);
         PdfNotesHost.Margin = new Thickness(16 + safe.Left, (isCompactHeight ? 62 : 76) + safe.Top, 16 + safe.Right, 92 + safe.Bottom);
         PdfOcrBanner.Margin = new Thickness(12 + safe.Left, 0, 12 + safe.Right, (isCompactHeight ? 128 : 176) + safe.Bottom);

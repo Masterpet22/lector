@@ -11,7 +11,7 @@ namespace NebulaReader.Views;
 /// </summary>
 public partial class LibraryPage : ContentPage
 {
-    private const string LibraryViewPreferenceKey = "library_view_mode";
+    private int _libraryViewMode = LibraryViewModeCatalog.Grid;
     private int _firstVisibleLibraryItem;
     private int _firstVisibleScrollRow;
     private int _lastVisibleLibraryItem;
@@ -65,7 +65,20 @@ public partial class LibraryPage : ContentPage
         SafeAreaEdges = new Microsoft.Maui.SafeAreaEdges(Microsoft.Maui.SafeAreaRegions.Container);
         LibraryRootGrid.SafeAreaEdges = Microsoft.Maui.SafeAreaEdges.None;
 #endif
-        LibraryViewPicker.SelectedIndex = Math.Clamp(AppPreferences.Get(LibraryViewPreferenceKey, 2), 0, 7);
+        var storedV2 = AppPreferences.Get(LibraryViewModeCatalog.PreferenceKey, -1);
+        if (storedV2 >= 0)
+        {
+            _libraryViewMode = LibraryViewModeCatalog.Clamp(storedV2);
+        }
+        else
+        {
+            var legacy = AppPreferences.Get(LibraryViewModeCatalog.LegacyPreferenceKey, -1);
+            _libraryViewMode = legacy >= 0
+                ? LibraryViewModeCatalog.MigrateLegacyMode(legacy)
+                : LibraryViewModeCatalog.Grid;
+            AppPreferences.Set(LibraryViewModeCatalog.PreferenceKey, _libraryViewMode);
+        }
+        LibraryViewLabel.Text = LibraryViewModeCatalog.Options[_libraryViewMode];
         BindingContext = ViewModel;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         var collectionPointer = new PointerGestureRecognizer();
@@ -722,17 +735,14 @@ public partial class LibraryPage : ContentPage
     {
         if (contentWidth <= 0 || LibraryCollection == null) return;
 
-        var mode = Math.Max(0, LibraryViewPicker.SelectedIndex);
-        DetailsColumnHeader.IsVisible = mode == 5;
-        var isCard = mode <= 2;
-        var isCompactIcon = mode is 3 or 6;
+        var mode = LibraryViewModeCatalog.Clamp(_libraryViewMode);
+        var isCard = mode == LibraryViewModeCatalog.Grid;
+        var isCompactIcon = mode == LibraryViewModeCatalog.CompactGrid;
         var templateKey = mode switch
         {
-            <= 2 => "CardRowTemplate",
-            3 or 6 => "CompactRowTemplate",
-            4 => "ListItemTemplate",
-            5 => "DetailsItemTemplate",
-            7 => "ContentItemTemplate",
+            LibraryViewModeCatalog.Grid => "CardRowTemplate",
+            LibraryViewModeCatalog.CompactGrid => "CompactRowTemplate",
+            LibraryViewModeCatalog.List => "ContentItemTemplate",
             _ => "CardRowTemplate"
         };
         var template = LibraryCollection.Resources[templateKey] as DataTemplate;
@@ -755,11 +765,8 @@ public partial class LibraryPage : ContentPage
             ? LibraryCollection.Width : contentWidth) - scrollbarReserve);
         var (minimumItemWidth, maximumItemWidth) = mode switch
         {
-            0 => (240.0, 280.0),
-            1 => (210.0, 240.0),
-            2 => (180.0, 210.0),
-            3 => (120.0, 160.0),
-            6 => (96.0, 136.0),
+            LibraryViewModeCatalog.Grid => (190.0, 225.0),
+            LibraryViewModeCatalog.CompactGrid => (115.0, 155.0),
             _ => (gridWidth, gridWidth)
         };
         var metrics = ResponsiveLayout.GetCardGridMetrics(gridWidth, minimumItemWidth,
@@ -786,12 +793,7 @@ public partial class LibraryPage : ContentPage
         // Las tarjetas mantienen sus acciones; las vistas compactas abren al tocar el elemento.
         var approxColWidth = metrics.CardWidth;
         ViewModel.UseStackedBookActions = approxColWidth < 190;
-        var desiredCoverHeight = mode switch
-        {
-            0 => Math.Clamp(approxColWidth * 0.85, 180.0, 280.0),
-            1 => Math.Clamp(approxColWidth * 0.85, 150.0, 220.0),
-            _ => Math.Clamp(approxColWidth * 0.85, 110.0, 180.0)
-        };
+        var desiredCoverHeight = Math.Clamp(approxColWidth * 0.85, 130.0, 200.0);
 
         if (Height < 520)
         {
@@ -802,13 +804,101 @@ public partial class LibraryPage : ContentPage
         ViewModel.UpdateCardCoverHeight(Math.Round(desiredCoverHeight));
     }
 
-    private void OnLibraryViewChanged(object sender, EventArgs e)
+    private enum LibraryChoiceKind { Format, Status, Tag, Grouping, ViewMode }
+
+    private async void OnFormatFilterClicked(object sender, EventArgs e) => await ShowLibraryChoicesAsync(LibraryChoiceKind.Format);
+    private async void OnStatusFilterClicked(object sender, EventArgs e) => await ShowLibraryChoicesAsync(LibraryChoiceKind.Status);
+    private async void OnTagFilterClicked(object sender, EventArgs e) => await ShowLibraryChoicesAsync(LibraryChoiceKind.Tag);
+    private async void OnGroupingClicked(object sender, EventArgs e) => await ShowLibraryChoicesAsync(LibraryChoiceKind.Grouping);
+    private async void OnLibraryViewClicked(object sender, EventArgs e) => await ShowLibraryChoicesAsync(LibraryChoiceKind.ViewMode);
+
+    private async Task ShowLibraryChoicesAsync(LibraryChoiceKind kind)
     {
-        if (LibraryViewPicker.SelectedIndex < 0 || LibraryCollection == null) return;
-        AppPreferences.Set(LibraryViewPreferenceKey, LibraryViewPicker.SelectedIndex);
+        var title = kind switch
+        {
+            LibraryChoiceKind.Format => "Formato",
+            LibraryChoiceKind.Status => "Estado",
+            LibraryChoiceKind.Tag => "Etiqueta",
+            LibraryChoiceKind.Grouping => "Organizar por",
+            _ => "Vista de la biblioteca"
+        };
+        var eyebrow = kind == LibraryChoiceKind.ViewMode ? "COLECCIÓN" : "FILTRAR BIBLIOTECA";
+        var options = kind switch
+        {
+            LibraryChoiceKind.Format => ViewModel.FormatOptions,
+            LibraryChoiceKind.Status => ViewModel.StatusOptions,
+            LibraryChoiceKind.Tag => ViewModel.TagOptions.Select(option => option.Label).ToArray(),
+            LibraryChoiceKind.Grouping => ViewModel.GroupingOptions,
+            _ => LibraryViewModeCatalog.Options
+        };
+        var selectedIndex = kind switch
+        {
+            LibraryChoiceKind.Format => ViewModel.SelectedFormatIndex,
+            LibraryChoiceKind.Status => ViewModel.SelectedStatusIndex,
+            LibraryChoiceKind.Tag => ViewModel.TagOptions.ToList().IndexOf(ViewModel.SelectedTagFilter ?? LibraryBrowseService.AllTags),
+            LibraryChoiceKind.Grouping => ViewModel.SelectedGroupingIndex,
+            _ => _libraryViewMode
+        };
+
+        var dialogOptions = options
+            .Select((label, index) => new NebulaDialogOption(label, index.ToString()))
+            .ToArray();
+        var chosen = await NebulaDialog.ShowActionSheetAsync(
+            this,
+            title,
+            "Cancelar",
+            dialogOptions,
+            eyebrow: eyebrow,
+            activeValue: selectedIndex >= 0 ? selectedIndex.ToString() : null);
+
+        if (!int.TryParse(chosen, out var index) || index < 0 || index >= options.Count)
+            return;
+
+        switch (kind)
+        {
+            case LibraryChoiceKind.Format:
+                ViewModel.SelectedFormatIndex = index;
+                break;
+            case LibraryChoiceKind.Status:
+                ViewModel.SelectedStatusIndex = index;
+                break;
+            case LibraryChoiceKind.Tag:
+                ViewModel.SelectedTagFilter = ViewModel.TagOptions[index];
+                break;
+            case LibraryChoiceKind.Grouping:
+                ViewModel.SelectedGroupingIndex = index;
+                break;
+            case LibraryChoiceKind.ViewMode:
+                ApplyLibraryViewMode(index);
+                break;
+        }
+    }
+
+    private void ApplyLibraryViewMode(int mode)
+    {
+        if (LibraryCollection == null) return;
+        _libraryViewMode = LibraryViewModeCatalog.Clamp(mode);
+        LibraryViewLabel.Text = LibraryViewModeCatalog.Options[_libraryViewMode];
+        AppPreferences.Set(LibraryViewModeCatalog.PreferenceKey, _libraryViewMode);
         _firstVisibleLibraryItem = 0;
         UpdateContentLayout(GetVisibleContentWidth(Width));
-        if (ViewModel.IsLibrarySelected) LibraryCollection.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
+        ScrollLibraryToTop();
+    }
+
+    private void ScrollLibraryToTop()
+    {
+        if (!ViewModel.IsLibrarySelected || LibraryCollection == null) return;
+#if ANDROID
+        // En Android, CollectionView.ScrollTo(0) desplaza el Header ~ItemSpacing hacia arriba
+        // recortando el borde redondeado superior de «Tu biblioteca»; posicionar a (0, 0) lo muestra intacto.
+        if (LibraryCollection.Handler?.PlatformView is AndroidX.RecyclerView.Widget.RecyclerView recyclerView &&
+            recyclerView.GetLayoutManager() is AndroidX.RecyclerView.Widget.LinearLayoutManager layoutManager)
+        {
+            layoutManager.ScrollToPositionWithOffset(0, 0);
+            return;
+        }
+#endif
+        LibraryCollection.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
     }
 
     private void UpdateRecentCardWidth(double contentWidth)
@@ -871,7 +961,12 @@ public partial class LibraryPage : ContentPage
             if (AppLifetime.IsShuttingDown) return;
             var visibleCount = _showingCardRows ? ViewModel.DisplayRows.Count : ViewModel.DisplayItems.Count;
             if (ViewModel.IsLibrarySelected && visibleCount > index)
-                LibraryCollection.ScrollTo(index, position: ScrollToPosition.Start, animate: false);
+            {
+                if (index == 0)
+                    ScrollLibraryToTop();
+                else
+                    LibraryCollection.ScrollTo(index, position: ScrollToPosition.Start, animate: false);
+            }
 
             Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(120), () =>
                 _restoringLibraryPosition = false);

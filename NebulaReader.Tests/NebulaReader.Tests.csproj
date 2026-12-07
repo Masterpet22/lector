@@ -66,6 +66,7 @@
     <Compile Include="..\NebulaReader\Services\ILibraryDatabase.cs" Link="Core\ILibraryDatabase.cs" />
     <Compile Include="..\NebulaReader\Models\LibraryDisplayItem.cs" Link="Core\LibraryDisplayItem.cs" />
     <Compile Include="..\NebulaReader\Services\LibraryBrowseService.cs" Link="Core\LibraryBrowseService.cs" />
+    <Compile Include="..\NebulaReader\Services\LibraryViewModeCatalog.cs" Link="Core\LibraryViewModeCatalog.cs" />
     <Compile Include="..\NebulaReader\Services\IBookSource.cs" Link="Core\IBookSource.cs" />
     <Compile Include="..\NebulaReader\Services\IBookSourceFactory.cs" Link="Core\IBookSourceFactory.cs" />
     <Compile Include="..\NebulaReader\Services\ICoverThumbnailService.cs" Link="Core\ICoverThumbnailService.cs" />
@@ -88,6 +89,7 @@
     <Compile Include="..\NebulaReader\Services\PlayIntegrityPolicyEngine.cs" Link="Core\PlayIntegrityPolicyEngine.cs" />
     <Compile Include="..\NebulaReader\Services\PlayIntegrityVerificationCoordinator.cs" Link="Core\PlayIntegrityVerificationCoordinator.cs" />
     <Compile Include="..\NebulaReader\Services\PlayIntegrityUiPresentation.cs" Link="Core\PlayIntegrityUiPresentation.cs" />
+    <Compile Include="..\NebulaReader\Services\SafeAreaLayoutMath.cs" Link="Core\SafeAreaLayoutMath.cs" />
     <Compile Include="..\NebulaReader\Services\PdfTextExtractor.cs" Link="Core\PdfTextExtractor.cs" />
     <Compile Include="..\NebulaReader\Services\DocumentLinkHelper.cs" Link="Core\DocumentLinkHelper.cs" />
     <Compile Include="..\NebulaReader\Services\PdfPageTextMap.cs" Link="Core\PdfPageTextMap.cs" />

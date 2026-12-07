@@ -200,4 +200,32 @@ public sealed class PdfPageTextMapTests
         Assert.Equal(340, boxes[2].Left);
         Assert.Equal(390, boxes[2].Right);
     }
+
+    [Fact]
+    public void KeepsStackedCoverLinesSeparateAndHitsSmallerOverlappingWordPrecisely()
+    {
+        var map = new PdfPageTextMap(600, 842,
+        [
+            ("EL", 205, 585, 265, 618),
+            ("SEÑOR", 115, 480, 480, 602),
+            ("DE", 195, 455, 260, 488),
+            ("LOS", 275, 455, 365, 488),
+            ("ANILLOS", 85, 360, 510, 452)
+        ]);
+
+        // "SEÑOR" and "DE" overlap slightly vertically, yet must NOT merge into one giant box.
+        // "DE" and "LOS" sit side-by-side on their own row and merge into one tight "DE LOS" band.
+        var boxes = PdfSelectionGeometry.MergeLineBoxes(map.Words);
+        Assert.Equal(4, boxes.Count);
+        Assert.Equal(115, boxes[1].Left); // SEÑOR
+        Assert.Equal(195, boxes[2].Left); // DE LOS
+        Assert.Equal(365, boxes[2].Right);
+        Assert.Equal(85, boxes[3].Left);  // ANILLOS
+
+        // Touching inside the overlap of "SEÑOR" and "DE" hits "DE" (closer center), not "SEÑOR".
+        Assert.Equal(2, PdfSelectionGeometry.TryHitWord(map, 225, 482, 1.8, 1.8, 24));
+        Assert.Equal(2, map.ClosestWord(225, 482));
+        // Touching "LOS" hits "LOS" separately from "DE".
+        Assert.Equal(3, PdfSelectionGeometry.TryHitWord(map, 320, 472, 1.8, 1.8, 24));
+    }
 }

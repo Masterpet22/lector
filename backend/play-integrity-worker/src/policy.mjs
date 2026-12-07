@@ -42,7 +42,7 @@ export function parseAllowedCertDigests(rawList) {
 }
 
 /**
- * Validación estricta de `requestDetails` según Fase 2 y PLAY_INTEGRITY_POLITICA.md:
+ * Validación estricta de `requestDetails` según Fase 2 y docs/PLAY_INTEGRITY_POLITICA.md:
  * - Coincidencia exacta de `requestPackageName`
  * - Coincidencia exacta (tiempo constante) de `requestHash`
  * - Frescura estricta de `timestampMillis` (<= maxTokenAgeMs y sesgo futuro <= maxFutureSkewMs)
@@ -171,7 +171,7 @@ function normalizePlayProtectSignal(raw) {
 
 /**
  * Evalúa de forma explícita y determinista las 7 señales de Google Play Integrity
- * de acuerdo con PLAY_INTEGRITY_POLITICA.md y PlayIntegrityContracts.cs.
+ * de acuerdo con docs/PLAY_INTEGRITY_POLITICA.md y PlayIntegrityContracts.cs.
  */
 export function evaluatePlayIntegrityPayload(tokenPayload, {
   expectedPackageName,

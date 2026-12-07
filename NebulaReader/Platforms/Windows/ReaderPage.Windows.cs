@@ -53,6 +53,7 @@ public partial class ReaderPage
             nativeElement.PointerMoved += OnNativePointerMoved;
             nativeElement.PointerReleased += OnNativePointerReleased;
             nativeElement.PointerCanceled += OnNativePointerReleased;
+            nativeElement.PointerCaptureLost += OnNativePointerReleased;
         }
 
         var nativeWindow = GetNativeWindow();
@@ -89,6 +90,7 @@ public partial class ReaderPage
             _attachedNativeElement.PointerMoved -= OnNativePointerMoved;
             _attachedNativeElement.PointerReleased -= OnNativePointerReleased;
             _attachedNativeElement.PointerCanceled -= OnNativePointerReleased;
+            _attachedNativeElement.PointerCaptureLost -= OnNativePointerReleased;
             _attachedNativeElement = null;
         }
 
@@ -502,7 +504,7 @@ public partial class ReaderPage
             for (var i = intermediates.Count - 1; i >= 0; i--)
             {
                 var pt = intermediates[i].Position;
-                MovePdfDrawingStroke((float)(pt.X * scale), (float)(pt.Y * scale));
+                MovePdfDrawingStroke((float)(pt.X * scale), (float)(pt.Y * scale), invalidate: false);
             }
             e.Handled = true;
             return;

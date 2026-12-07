@@ -68,6 +68,39 @@ public sealed class PdfOcrCoreTests
     }
 
     [Fact]
+    public void OrdersScrambledSingleColumnOcrLinesTopToBottomIncludingNestledTitleAndMiddleWords()
+    {
+        // Mirrors an illustrated cover where OCR returns blocks out of vertical order:
+        // "EL" overlaps the upper edge of "SEÑOR", and "DE" / "LOS" arrive after "ANILLOS".
+        var scrambled = new PdfOcrResult(1, "es", PdfOcrCache.CacheVersion,
+        [
+            new PdfOcrLine("J.R.R. TOLKIEN", 150, 690, 440, 735,
+                [new PdfOcrWord("J.R.R.", 150, 690, 260, 735), new PdfOcrWord("TOLKIEN", 270, 690, 440, 735)]),
+            new PdfOcrLine("EL", 205, 585, 265, 618,
+                [new PdfOcrWord("EL", 205, 585, 265, 618)]),
+            new PdfOcrLine("SEÑOR", 115, 495, 480, 602,
+                [new PdfOcrWord("SEÑOR", 115, 495, 480, 602)]),
+            new PdfOcrLine("ANILLOS", 85, 360, 510, 452,
+                [new PdfOcrWord("ANILLOS", 85, 360, 510, 452)]),
+            new PdfOcrLine("Lectulandia", 435, 145, 585, 180,
+                [new PdfOcrWord("Lectulandia", 435, 145, 585, 180)]),
+            new PdfOcrLine("LOS", 275, 456, 365, 488,
+                [new PdfOcrWord("LOS", 275, 456, 365, 488)]),
+            new PdfOcrLine("DE", 195, 455, 260, 487,
+                [new PdfOcrWord("DE", 195, 455, 260, 487)])
+        ]);
+
+        var map = PdfPageTextMap.FromOcr(600, 842, scrambled);
+        Assert.Equal("J.R.R. TOLKIEN EL SEÑOR DE LOS ANILLOS Lectulandia", map.Text);
+
+        var elIndex = map.Words.ToList().FindIndex(w => w.Text == "EL");
+        var anillosIndex = map.Words.ToList().FindIndex(w => w.Text == "ANILLOS");
+        var selection = map.Selection(elIndex, anillosIndex);
+        Assert.NotNull(selection);
+        Assert.Equal("EL SEÑOR DE LOS ANILLOS", selection.Value.Text);
+    }
+
+    [Fact]
     public async Task CacheSeparatesDocumentVersionsAndLanguages()
     {
         var directory = Path.Combine(Path.GetTempPath(), "nebula_ocr_test_" + Guid.NewGuid().ToString("N"));

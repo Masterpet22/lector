@@ -29,11 +29,13 @@ public partial class ReaderPage
         var motion = e.Event;
         if (IsPdfDrawingMode)
         {
+            if (motion.PointerCount <= 0) return;
             if (motion.PointerCount > 1)
             {
                 if (IsPdfStrokeInProgress)
                 {
-                    EndPdfDrawingStroke(cancel: true);
+                    // Cancel tiny pinch-start dots, but preserve real strokes on accidental palm brush.
+                    EndPdfDrawingStroke(cancel: ActivePdfStrokePointCount < 12);
                     _pdfTouchView?.Parent?.RequestDisallowInterceptTouchEvent(false);
                 }
                 return;
@@ -53,9 +55,16 @@ public partial class ReaderPage
                 case Android.Views.MotionEventActions.Move:
                     if (IsPdfStrokeInProgress)
                     {
+                        var changed = false;
                         for (var h = 0; h < motion.HistorySize; h++)
-                            MovePdfDrawingStroke(motion.GetHistoricalX(0, h), motion.GetHistoricalY(0, h));
-                        MovePdfDrawingStroke(drawX, drawY);
+                        {
+                            if (MovePdfDrawingStroke(motion.GetHistoricalX(0, h), motion.GetHistoricalY(0, h), invalidate: false))
+                                changed = true;
+                        }
+                        if (MovePdfDrawingStroke(drawX, drawY, invalidate: false))
+                            changed = true;
+                        if (changed)
+                            InvalidateCanvasSurface();
                         e.Handled = true;
                     }
                     break;

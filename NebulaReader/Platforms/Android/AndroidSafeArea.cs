@@ -3,7 +3,12 @@ using AndroidX.Core.View;
 
 namespace NebulaReader.Services;
 
-public readonly record struct AndroidSafeInsets(double Left, double Top, double Right, double Bottom);
+public readonly record struct AndroidSafeInsets(
+    double Left,
+    double Top,
+    double Right,
+    double Bottom,
+    double ImeBottom = 0);
 
 public static class AndroidSafeArea
 {
@@ -18,6 +23,12 @@ public static class AndroidSafeArea
         ViewCompat.RequestApplyInsets(decorView);
     }
 
+    public static void RequestRefresh(Android.Views.Window? window)
+    {
+        if (window?.DecorView is { } decorView)
+            ViewCompat.RequestApplyInsets(decorView);
+    }
+
     private sealed class InsetsListener : Java.Lang.Object, IOnApplyWindowInsetsListener
     {
         public WindowInsetsCompat OnApplyWindowInsets(Android.Views.View? view, WindowInsetsCompat? insets)
@@ -26,10 +37,17 @@ public static class AndroidSafeArea
             ArgumentNullException.ThrowIfNull(insets);
             var safe = insets.GetInsets(WindowInsetsCompat.Type.SystemBars() |
                                         WindowInsetsCompat.Type.DisplayCutout());
+            var ime = insets.GetInsets(WindowInsetsCompat.Type.Ime());
             if (safe is null) return insets;
             var density = view.Resources?.DisplayMetrics?.Density ?? 1f;
-            var next = new AndroidSafeInsets(safe.Left / density, safe.Top / density,
-                                             safe.Right / density, safe.Bottom / density);
+            if (density <= 0f) density = 1f;
+            var imeBottom = ime != null ? ime.Bottom / density : 0.0;
+            var next = new AndroidSafeInsets(
+                safe.Left / density,
+                safe.Top / density,
+                safe.Right / density,
+                safe.Bottom / density,
+                imeBottom);
             if (next != Current)
             {
                 Current = next;

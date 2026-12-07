@@ -61,10 +61,10 @@ public sealed class PlayIntegrityContractsTests
     public void Phase1Deliverables_PolicyDocAndGitignoreSecrets_Exist()
     {
         var root = FindRepositoryRoot();
-        var policyPath = Path.Combine(root, "PLAY_INTEGRITY_POLITICA.md");
+        var policyPath = Path.Combine(root, "docs", "PLAY_INTEGRITY_POLITICA.md");
         var gitignorePath = Path.Combine(root, ".gitignore");
 
-        Assert.True(File.Exists(policyPath), "Falta PLAY_INTEGRITY_POLITICA.md");
+        Assert.True(File.Exists(policyPath), "Falta docs/PLAY_INTEGRITY_POLITICA.md");
         var policy = File.ReadAllText(policyPath);
         Assert.Contains("appLicensingVerdict", policy);
         Assert.Contains("appRecognitionVerdict", policy);
@@ -159,6 +159,7 @@ public sealed class PlayIntegrityContractsTests
         Assert.Contains("com.google.android.play.core.integrity.**", content);
         Assert.Contains("com.google.android.gms.tasks.**", content);
         Assert.Contains("PlayIntegrityService_PlayIntegrityGmsTaskListener", content);
+        Assert.Contains("androidx.security.crypto.**", content);
     }
 
     private static string FindRepositoryRoot()
