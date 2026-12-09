@@ -250,8 +250,12 @@ public sealed class EpubBookSource : IBookSource
             : "html{background:#fff;color:#181621;}body{max-width:50rem;margin:auto;padding:1.2rem 1.4rem 4rem;font:1.1rem/1.65 Georgia,serif;overflow-wrap:break-word;}img,svg{max-width:100%;height:auto;}";
         head?.Add(new XElement("style", css));
         if (preferences != null)
+        {
+            head?.Add(new XElement("style", new XAttribute("id", "nebula-font-face"),
+                ReadingTextStyle.BuildFontFaceCss(preferences, chapter.FixedLayout)));
             head?.Add(new XElement("style", new XAttribute("id", "nebula-reader-style"),
-                ReadingTextStyle.BuildCss(preferences, chapter.FixedLayout)));
+                ReadingTextStyle.BuildThemeAndTypeCss(preferences, chapter.FixedLayout)));
+        }
         if (!chapter.FixedLayout || head?.Elements().Any(e => e.Name.LocalName == "meta" &&
             e.Attribute("name")?.Value.Equals("viewport", StringComparison.OrdinalIgnoreCase) == true) != true)
             head?.Add(new XElement("meta", new XAttribute("name", "viewport"),

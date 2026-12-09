@@ -47,6 +47,27 @@ public partial class FilePickerService
         return true;
     }
 
+    private async partial Task<bool> SaveTextDocumentPlatformAsync(string content, string suggestedName, string extension, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var exportDir = Path.Combine(FileSystem.CacheDirectory, "exports");
+        Directory.CreateDirectory(exportDir);
+        var fileName = Path.GetFileName(suggestedName);
+        if (string.IsNullOrWhiteSpace(fileName)) fileName = "notas-nebula" + extension;
+        var tempPath = Path.Combine(exportDir, fileName);
+        await File.WriteAllTextAsync(tempPath, content, System.Text.Encoding.UTF8, ct).ConfigureAwait(false);
+        var mimeType = string.Equals(extension, ".txt", StringComparison.OrdinalIgnoreCase) ? "text/plain" : "text/markdown";
+        await MainThread.InvokeOnMainThreadAsync(async () =>
+        {
+            await Share.Default.RequestAsync(new ShareFileRequest
+            {
+                Title = "Exportar notas",
+                File = new ShareFile(tempPath, mimeType)
+            });
+        }).ConfigureAwait(false);
+        return true;
+    }
+
     public const int OpenDocumentRequestCode = 9402;
     private static TaskCompletionSource<string?>? _pendingBookPickTcs;
 
@@ -67,7 +88,7 @@ public partial class FilePickerService
             var nameColumn = cursor?.GetColumnIndex(IOpenableColumns.DisplayName) ?? -1;
             if (cursor == null || !cursor.MoveToFirst() || nameColumn < 0 ||
                 !IsSupportedBookFileName(cursor.GetString(nameColumn)))
-                throw new InvalidOperationException("Selecciona un archivo CBZ, CBR, PDF o EPUB.");
+                throw new InvalidOperationException("Selecciona un archivo CBZ, CBR, CB7, CBT, PDF o EPUB.");
             resolver.TakePersistableUriPermission(uri, ActivityFlags.GrantReadUriPermission);
             tcs.TrySetResult(uri.ToString());
         }

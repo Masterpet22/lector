@@ -95,8 +95,7 @@ public sealed partial class PdfBookSource
         InMemoryRandomAccessStream destination,
         CancellationToken ct)
     {
-        Interlocked.Increment(ref _activeRenderWaiters);
-        try
+        using (_renderPriorityGate.EnterHighPriority())
         {
             await _renderGate.WaitAsync(ct).ConfigureAwait(false);
             try
@@ -121,10 +120,6 @@ public sealed partial class PdfBookSource
                 _renderGate.Release();
             }
         }
-        finally
-        {
-            Interlocked.Decrement(ref _activeRenderWaiters);
-        }
     }
 
     private async partial Task<float[]?> GetPageAspectRatiosPlatformAsync(CancellationToken ct)
@@ -136,10 +131,7 @@ public sealed partial class PdfBookSource
         {
             if (ct.IsCancellationRequested || _disposed) return null;
 
-            while (Volatile.Read(ref _activeRenderWaiters) > 0)
-            {
-                await Task.Delay(12, ct).ConfigureAwait(false);
-            }
+            await _renderPriorityGate.WaitForIdleAsync(ct).ConfigureAwait(false);
 
             await _renderGate.WaitAsync(ct).ConfigureAwait(false);
             try

@@ -104,6 +104,32 @@ public partial class LibraryViewModel : BaseViewModel
 
     public ObservableCollection<LibraryDisplayRow> ContinueReadingRows { get; } = new();
 
+    public ObservableCollection<LibraryDisplayItem> RecentlyAddedItems { get; } = new();
+
+    public ObservableCollection<LibraryDisplayRow> RecentlyAddedRows { get; } = new();
+
+    public bool HasRecentlyAdded => RecentlyAddedItems.Count > 0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasFavorites))]
+    [NotifyPropertyChangedFor(nameof(FavoritesHomeButtonLabel))]
+    public partial int FavoriteCount { get; set; }
+
+    public bool HasFavorites => FavoriteCount > 0;
+    public string FavoritesHomeButtonLabel => FavoriteCount > 0 ? $"★ Favoritos ({FavoriteCount})" : "★ Favoritos";
+
+    [ObservableProperty]
+    public partial bool HasReadingStats { get; set; }
+
+    [ObservableProperty]
+    public partial string StatsStreakText { get; set; } = "0 días";
+
+    [ObservableProperty]
+    public partial string StatsTodayText { get; set; } = "0 min";
+
+    [ObservableProperty]
+    public partial string StatsWeekText { get; set; } = "0 min";
+
     private int _recentCardColumns = 1;
 
     public void UpdateRecentCardLayout(ResponsiveLayout.CardGridMetrics metrics)
@@ -112,10 +138,14 @@ public partial class LibraryViewModel : BaseViewModel
         if (_recentCardColumns == metrics.Columns) return;
         _recentCardColumns = metrics.Columns;
         RebuildContinueReadingRows();
+        RebuildRecentlyAddedRows();
     }
 
     private void RebuildContinueReadingRows() =>
         SyncDisplayRows(ContinueReadingRows, ResponsiveLayout.GroupIntoRows(ContinueReadingItems, _recentCardColumns));
+
+    private void RebuildRecentlyAddedRows() =>
+        SyncDisplayRows(RecentlyAddedRows, ResponsiveLayout.GroupIntoRows(RecentlyAddedItems, _recentCardColumns));
 
     private static void SyncDisplayItems(
         ObservableCollection<LibraryDisplayItem> target,
@@ -220,13 +250,16 @@ public partial class LibraryViewModel : BaseViewModel
     public string FilterButtonLabel => ActiveFilterCount > 0
         ? $"Filtrar ({ActiveFilterCount})" : "Filtrar";
     public int ActiveFilterCount => (string.IsNullOrWhiteSpace(SearchText) ? 0 : 1) +
-        (SelectedFormatIndex > 0 ? 1 : 0) + (SelectedStatusIndex > 0 ? 1 : 0) + (HasTagFilter ? 1 : 0);
+        (SelectedFormatIndex > 0 ? 1 : 0) + (SelectedStatusIndex > 0 ? 1 : 0) +
+        (HasTagFilter ? 1 : 0) + (FavoritesOnly ? 1 : 0) + (HasShelfFilter ? 1 : 0);
     public string ActiveFiltersSummary
     {
         get
         {
             var criteria = new List<string>();
             if (!string.IsNullOrWhiteSpace(SearchText)) criteria.Add($"Búsqueda: {SearchText.Trim()}");
+            if (FavoritesOnly) criteria.Add("★ Favoritos");
+            if (HasShelfFilter) criteria.Add($"Estantería: {SelectedShelfFilter!.Label}");
             if (SelectedFormatIndex > 0 && SelectedFormatIndex < FormatOptions.Count)
                 criteria.Add($"Formato: {FormatOptions[SelectedFormatIndex]}");
             if (SelectedStatusIndex > 0 && SelectedStatusIndex < StatusOptions.Count)
@@ -243,13 +276,77 @@ public partial class LibraryViewModel : BaseViewModel
     private void ShowLibrary() => IsHomeSelected = false;
 
     [RelayCommand]
+    private void OpenFavoritesInLibrary()
+    {
+        FavoritesOnly = true;
+        IsHomeSelected = false;
+    }
+
+    [RelayCommand]
     private void ToggleFilterPanel() => IsFilterPanelExpanded = !IsFilterPanelExpanded;
 
-    public IReadOnlyList<string> FormatOptions { get; } = ["Todos los formatos", "CBZ", "CBR", "PDF", "EPUB"];
+    public IReadOnlyList<string> FormatOptions { get; } = ["Todos los formatos", "CBZ", "CBR", "PDF", "EPUB", "CB7", "CBT"];
     public IReadOnlyList<string> StatusOptions { get; } = ["Todos los estados", "No leído", "Leyendo", "Completado"];
     public IReadOnlyList<string> GroupingOptions { get; } = ["Series", "Etiquetas", "Documentos"];
+    public IReadOnlyList<string> SortOptions { get; } =
+    [
+        "Título (A–Z)",
+        "Última lectura",
+        "Añadidos recientemente",
+        "Progreso (%)",
+        "Autor",
+        "Páginas"
+    ];
     public IReadOnlyList<TagFilterOption> TagOptions { get; private set; } =
         [LibraryBrowseService.AllTags, LibraryBrowseService.Untagged];
+    public IReadOnlyList<ShelfFilterOption> ShelfOptions { get; private set; } =
+        [LibraryBrowseService.AllShelves];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedShelfFilterLabel))]
+    public partial ShelfFilterOption? SelectedShelfFilter { get; set; } = LibraryBrowseService.AllShelves;
+
+    public string SelectedShelfFilterLabel => SelectedShelfFilter?.Label ?? LibraryBrowseService.AllShelves.Label;
+    private bool HasShelfFilter => !string.IsNullOrWhiteSpace(SelectedShelfFilter?.Shelf);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FavoritesFilterLabel))]
+    public partial bool FavoritesOnly { get; set; }
+
+    public string FavoritesFilterLabel => FavoritesOnly ? "★ Solo favoritos" : "☆ Todos (Favoritos)";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedSortLabel))]
+    public partial int SelectedSortIndex { get; set; }
+
+    public string SelectedSortLabel => SortOptions.ElementAtOrDefault(SelectedSortIndex) ?? SortOptions[0];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SortDirectionLabel))]
+    public partial bool IsSortDescending { get; set; }
+
+    public string SortDirectionLabel => IsSortDescending ? "↓" : "↑";
+
+    partial void OnSelectedShelfFilterChanged(ShelfFilterOption? value) => RefreshFilters();
+    partial void OnFavoritesOnlyChanged(bool value) => RefreshFilters();
+    partial void OnSelectedSortIndexChanged(int value)
+    {
+        // Por defecto, Última lectura / Añadidos / Progreso / Páginas resultan más útiles en orden descendente.
+        if (!_clearingFilters)
+        {
+            var order = (LibrarySortOrder)Math.Clamp(value, 0, 5);
+            IsSortDescending = order is LibrarySortOrder.LastRead or LibrarySortOrder.DateAdded
+                or LibrarySortOrder.Progress or LibrarySortOrder.PageCount;
+        }
+        RefreshFilters();
+    }
+    partial void OnIsSortDescendingChanged(bool value) => RefreshFilters();
+
+    [RelayCommand]
+    private void ToggleFavoritesOnly() => FavoritesOnly = !FavoritesOnly;
+
+    [RelayCommand]
+    private void ToggleSortDirection() => IsSortDescending = !IsSortDescending;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedTagFilterLabel))]
@@ -282,13 +379,23 @@ public partial class LibraryViewModel : BaseViewModel
     {
         var selected = SelectedTagFilter ?? LibraryBrowseService.AllTags;
         var options = LibraryBrowseService.GetTagOptions(Books, selected);
-        if (TagOptions.SequenceEqual(options)) return;
+        var selectedShelf = SelectedShelfFilter ?? LibraryBrowseService.AllShelves;
+        var shelfOptions = LibraryBrowseService.GetShelfOptions(Books, selectedShelf);
         _updatingTagOptions = true;
         try
         {
-            TagOptions = options;
-            OnPropertyChanged(nameof(TagOptions));
-            SelectedTagFilter = selected;
+            if (!TagOptions.SequenceEqual(options))
+            {
+                TagOptions = options;
+                OnPropertyChanged(nameof(TagOptions));
+                SelectedTagFilter = selected;
+            }
+            if (!ShelfOptions.SequenceEqual(shelfOptions))
+            {
+                ShelfOptions = shelfOptions;
+                OnPropertyChanged(nameof(ShelfOptions));
+                SelectedShelfFilter = selectedShelf;
+            }
         }
         finally { _updatingTagOptions = false; }
     }
@@ -309,15 +416,52 @@ public partial class LibraryViewModel : BaseViewModel
     public string SelectedStatusLabel => StatusOptions.ElementAtOrDefault(SelectedStatusIndex) ?? StatusOptions[0];
 
     public bool HasActiveFilters => !string.IsNullOrWhiteSpace(SearchText) ||
-        SelectedFormatIndex > 0 || SelectedStatusIndex > 0 || HasTagFilter;
+        SelectedFormatIndex > 0 || SelectedStatusIndex > 0 || HasTagFilter || FavoritesOnly || HasShelfFilter;
+    public bool HasNoActiveFilters => !HasActiveFilters;
     public string EmptyTitle => HasActiveFilters ? "No hay resultados" : "Tu biblioteca está vacía";
     public string EmptyMessage => HasActiveFilters
         ? "Prueba otra búsqueda o limpia los filtros para ver tus documentos."
-        : "Pulsa Añadir para importar un CBZ, CBR, PDF o EPUB, o escanear una carpeta.";
+        : "Pulsa Añadir para importar un CBZ, CBR, CB7, CBT, PDF o EPUB, o escanear una carpeta.";
     private int _matchingBookCount;
     private bool _clearingFilters;
+    private long _loadedCatalogRevision = -1;
+    private string? _lastOpenedBookId;
+    private CancellationTokenSource? _searchDebounceCts;
+    private CancellationTokenSource? _bookUpdateCoalesceCts;
+    private bool _isSynchronizing;
 
-    partial void OnSearchTextChanged(string value) => RefreshFilters();
+    partial void OnSearchTextChanged(string value)
+    {
+        if (_clearingFilters || _updatingTagOptions) return;
+        _searchDebounceCts?.Cancel();
+        _searchDebounceCts?.Dispose();
+        _searchDebounceCts = null;
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            RefreshFilters();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _searchDebounceCts = cts;
+        var token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(180, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested || AppLifetime.IsShuttingDown) return;
+                await MainThread.InvokeOnMainThreadAsync(() =>
+                {
+                    if (!token.IsCancellationRequested && !AppLifetime.IsShuttingDown)
+                        RefreshFilters();
+                });
+            }
+            catch (OperationCanceledException) { }
+        }, token);
+    }
+
     partial void OnSelectedFormatIndexChanged(int value) => RefreshFilters();
     partial void OnSelectedStatusIndexChanged(int value) => RefreshFilters();
 
@@ -325,6 +469,7 @@ public partial class LibraryViewModel : BaseViewModel
     {
         if (_clearingFilters || _updatingTagOptions) return;
         OnPropertyChanged(nameof(HasActiveFilters));
+        OnPropertyChanged(nameof(HasNoActiveFilters));
         OnPropertyChanged(nameof(ActiveFilterCount));
         OnPropertyChanged(nameof(FilterButtonLabel));
         OnPropertyChanged(nameof(ActiveFiltersSummary));
@@ -342,6 +487,8 @@ public partial class LibraryViewModel : BaseViewModel
         SelectedFormatIndex = 0;
         SelectedStatusIndex = 0;
         SelectedTagFilter = LibraryBrowseService.AllTags;
+        SelectedShelfFilter = LibraryBrowseService.AllShelves;
+        FavoritesOnly = false;
         _clearingFilters = false;
         RefreshFilters();
     }
@@ -443,32 +590,81 @@ public partial class LibraryViewModel : BaseViewModel
             {
                 if (!ReferenceEquals(existing, updated))
                 {
-                    existing.CoverThumbnailPath = updated.CoverThumbnailPath;
-                    existing.TotalPages = updated.TotalPages;
-                    existing.CurrentPage = updated.CurrentPage;
-                    existing.Status = updated.Status;
-                    existing.LastReadAtUtc = updated.LastReadAtUtc;
-                    existing.SeriesName = updated.SeriesName;
-                    existing.Tags = updated.Tags;
-                    existing.MetadataExtracted = updated.MetadataExtracted;
-                    existing.Title = updated.Title;
-                    existing.FilePath = updated.FilePath;
-                    existing.OriginalFilePath = updated.OriginalFilePath;
-                    existing.CoverError = updated.CoverError;
-                    existing.TitleEditedManually = updated.TitleEditedManually;
-                    existing.SeriesEditedManually = updated.SeriesEditedManually;
-                    existing.TagsEditedManually = updated.TagsEditedManually;
+                    ApplyBookSnapshot(existing, updated);
                 }
 
-                RebuildDisplayItems();
-                UpdateStatusSummary();
+                ScheduleCoalescedDisplayRebuild();
             }
         });
+    }
+
+    private static void ApplyBookSnapshot(BookItem target, BookItem source)
+    {
+        target.CoverThumbnailPath = source.CoverThumbnailPath;
+        target.TotalPages = source.TotalPages;
+        target.CurrentPage = source.CurrentPage;
+        target.Status = source.Status;
+        target.LastReadAtUtc = source.LastReadAtUtc;
+        target.EpubSpinePath = source.EpubSpinePath;
+        target.EpubTextOffset = source.EpubTextOffset;
+        target.EpubScrollFraction = source.EpubScrollFraction;
+        target.PdfTextOffset = source.PdfTextOffset;
+        target.PdfScrollFraction = source.PdfScrollFraction;
+        target.SeriesName = source.SeriesName;
+        target.Tags = source.Tags;
+        target.Author = source.Author;
+        target.PublicationDate = source.PublicationDate;
+        target.Publisher = source.Publisher;
+        target.Language = source.Language;
+        target.Description = source.Description;
+        target.MetadataExtracted = source.MetadataExtracted;
+        target.DetailedMetadataExtracted = source.DetailedMetadataExtracted;
+        target.Title = source.Title;
+        target.FilePath = source.FilePath;
+        target.OriginalFilePath = source.OriginalFilePath;
+        target.CoverError = source.CoverError;
+        target.TitleEditedManually = source.TitleEditedManually;
+        target.SeriesEditedManually = source.SeriesEditedManually;
+        target.TagsEditedManually = source.TagsEditedManually;
+    }
+
+    private void ScheduleCoalescedDisplayRebuild()
+    {
+        if (_bookUpdateCoalesceCts != null) return;
+        var cts = new CancellationTokenSource();
+        _bookUpdateCoalesceCts = cts;
+        var token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(220, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested || AppLifetime.IsShuttingDown) return;
+                await MainThread.InvokeOnMainThreadAsync(() =>
+                {
+                    if (ReferenceEquals(_bookUpdateCoalesceCts, cts))
+                    {
+                        _bookUpdateCoalesceCts = null;
+                        cts.Dispose();
+                    }
+                    if (token.IsCancellationRequested || AppLifetime.IsShuttingDown) return;
+                    RebuildDisplayItems();
+                    UpdateStatusSummary();
+                });
+            }
+            catch (OperationCanceledException) { }
+        }, token);
     }
 
     public void PrepareForShutdown()
     {
         _importCts?.Cancel();
+        _searchDebounceCts?.Cancel();
+        _searchDebounceCts?.Dispose();
+        _searchDebounceCts = null;
+        _bookUpdateCoalesceCts?.Cancel();
+        _bookUpdateCoalesceCts?.Dispose();
+        _bookUpdateCoalesceCts = null;
         _libraryService.BookUpdated -= OnBookUpdated;
         _libraryService.PendingCoverCountChanged -= OnPendingCoverCountChanged;
         _fullScreenService.FullScreenChanged -= OnFullScreenChanged;
@@ -489,8 +685,10 @@ public partial class LibraryViewModel : BaseViewModel
                 Books.Add(item);
             }
 
+            _loadedCatalogRevision = _libraryService.CatalogRevision;
             RebuildDisplayItems();
             UpdateStatusSummary();
+            await RefreshReadingStatsAsync();
         }
         catch (Exception ex)
         {
@@ -502,10 +700,55 @@ public partial class LibraryViewModel : BaseViewModel
         }
     }
 
+    /// <summary>
+    /// Al regresar a la biblioteca desde un lector u otra vista, evita recargar toda la tabla SQLite:
+    /// solo actualiza el libro recién abierto o realiza recarga completa si el catálogo cambió globalmente.
+    /// </summary>
+    public async Task RefreshAfterReturnAsync()
+    {
+        if (AppLifetime.IsShuttingDown) return;
+        if (_loadedCatalogRevision != _libraryService.CatalogRevision)
+        {
+            _lastOpenedBookId = null;
+            await LoadLibraryCommand.ExecuteAsync(null);
+            return;
+        }
+
+        var bookId = _lastOpenedBookId;
+        _lastOpenedBookId = null;
+        if (string.IsNullOrWhiteSpace(bookId))
+            return;
+
+        try
+        {
+            var updated = await _libraryService.GetBookByIdAsync(bookId);
+            if (AppLifetime.IsShuttingDown) return;
+            if (updated == null)
+            {
+                await LoadLibraryCommand.ExecuteAsync(null);
+                return;
+            }
+
+            var existing = Books.FirstOrDefault(b => b.Id == updated.Id);
+            if (existing != null)
+                ApplyBookSnapshot(existing, updated);
+            else
+                Books.Add(updated);
+
+            RebuildDisplayItems();
+            UpdateStatusSummary();
+            await RefreshReadingStatsAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Error al actualizar libro: {ex.Message}";
+        }
+    }
+
     public async Task SynchronizeLibraryAsync()
     {
-        if (IsBusy) return;
-        IsBusy = true;
+        if (_isSynchronizing || IsBusy) return;
+        _isSynchronizing = true;
         IsImporting = true;
         HasImportReport = true;
         ImportSummary = string.Empty;
@@ -522,7 +765,10 @@ public partial class LibraryViewModel : BaseViewModel
                 ImportProgressText = $"Importando nuevos: {p.Processed}/{p.Total} · fallidos {p.Failed}";
             });
             var result = await _librarySyncService.RunAsync(progress, _importCts.Token);
-            await RefreshBooksAsync();
+            if (result.Added > 0 || result.Removed > 0)
+            {
+                await RefreshBooksAsync();
+            }
             ImportSummary = result.Cancelled
                 ? "Revisión cancelada."
                 : $"Biblioteca revisada: {result.Added} nuevos, {result.Removed} quitados, {result.Unchanged} sin cambios.";
@@ -539,7 +785,7 @@ public partial class LibraryViewModel : BaseViewModel
         finally
         {
             IsImporting = false;
-            IsBusy = false;
+            _isSynchronizing = false;
             _importCts.Dispose();
             _importCts = null;
         }
@@ -561,9 +807,11 @@ public partial class LibraryViewModel : BaseViewModel
 
             var book = await _libraryService.ImportFileAsync(filePath);
             UpsertBookInCollection(book);
+            _loadedCatalogRevision = _libraryService.CatalogRevision;
             RebuildDisplayItems();
 
             StatusMessage = $"Importado: {book.Title}";
+            _lastOpenedBookId = book.Id;
             await Shell.Current.GoToAsync(book.Format == BookFormat.Epub ? "EpubReaderPage" : "ReaderPage", new Dictionary<string, object>
             {
                 { "Book", book }
@@ -696,6 +944,7 @@ public partial class LibraryViewModel : BaseViewModel
             await using var input = await _filePickerService.PickBackupAsync();
             if (input == null) { StatusMessage = "Importación de respaldo cancelada."; return; }
             var result = await _backupService.ImportAsync(input);
+            _libraryService.NotifyCatalogChanged();
             await RefreshBooksAsync();
             StatusMessage = $"Respaldo importado: {result.Added} nuevos, {result.Merged} combinados. Los nombres coincidentes se asociaron; revisa los pendientes desde Acciones.";
         }
@@ -710,6 +959,38 @@ public partial class LibraryViewModel : BaseViewModel
         if (AppLifetime.IsShuttingDown) return;
         Books.Clear();
         foreach (var item in items) Books.Add(item);
+        _loadedCatalogRevision = _libraryService.CatalogRevision;
+        RebuildDisplayItems();
+        UpdateStatusSummary();
+        await RefreshReadingStatsAsync();
+    }
+
+    public async Task RefreshReadingStatsAsync()
+    {
+        try
+        {
+            var sessions = await _libraryService.GetReadingSessionsAsync();
+            var summary = ReadingStatsService.ComputeSummary(sessions);
+            StatsStreakText = summary.StreakFormatted;
+            StatsTodayText = summary.TodayFormatted;
+            StatsWeekText = summary.WeekFormatted;
+            HasReadingStats = summary.HasAnyActivity;
+        }
+        catch { }
+    }
+
+    public async Task ToggleFavoriteAsync(BookItem book)
+    {
+        var updated = await _libraryService.SetFavoriteAsync(book.Id, !book.IsFavorite);
+        UpsertBookInCollection(updated);
+        RebuildDisplayItems();
+        UpdateStatusSummary();
+    }
+
+    public async Task UpdateShelfAsync(BookItem book, string? shelf)
+    {
+        var updated = await _libraryService.UpdateShelfAsync(book.Id, shelf);
+        UpsertBookInCollection(updated);
         RebuildDisplayItems();
         UpdateStatusSummary();
     }
@@ -788,6 +1069,7 @@ public partial class LibraryViewModel : BaseViewModel
         foreach (var id in ids)
             await _libraryService.RemoveBookAsync(id);
         foreach (var book in Books.Where(book => ids.Contains(book.Id)).ToArray()) Books.Remove(book);
+        _loadedCatalogRevision = _libraryService.CatalogRevision;
         ClearSelection();
         RebuildDisplayItems();
         UpdateStatusSummary();
@@ -834,6 +1116,7 @@ public partial class LibraryViewModel : BaseViewModel
             catch (Exception ex) { StatusMessage = $"No se pudo recuperar el documento: {ex.Message}"; }
             return;
         }
+        _lastOpenedBookId = book.Id;
         await Shell.Current.GoToAsync(book.Format == BookFormat.Epub ? "EpubReaderPage" : "ReaderPage", new Dictionary<string, object>
         {
             { "Book", book }
@@ -844,8 +1127,10 @@ public partial class LibraryViewModel : BaseViewModel
     {
         await _libraryService.RemoveBookAsync(book.Id);
         Books.Remove(book);
+        _loadedCatalogRevision = _libraryService.CatalogRevision;
         RebuildDisplayItems();
         UpdateStatusSummary();
+        await RefreshReadingStatsAsync();
     }
 
     public async Task SetStatusAsync(BookItem book, ReadingStatus status)
@@ -959,11 +1244,24 @@ public partial class LibraryViewModel : BaseViewModel
         OnPropertyChanged(nameof(HasContinueReading));
         OnPropertyChanged(nameof(HasNoContinueReading));
 
+        var nextRecent = LibraryBrowseService.GetRecentlyAdded(Books, maxCount: 6)
+            .Select(book => LibraryDisplayItem.FromSingleBook(book))
+            .ToList();
+        SyncDisplayItems(RecentlyAddedItems, nextRecent);
+        RebuildRecentlyAddedRows();
+        OnPropertyChanged(nameof(HasRecentlyAdded));
+
+        FavoriteCount = Books.Count(b => b.IsFavorite);
+
         var result = LibraryBrowseService.Browse(Books, _activeGroupKey, SearchText,
-            SelectedFormatIndex is >= 1 and <= 4 ? (BookFormat)SelectedFormatIndex : null,
+            SelectedFormatIndex is >= 1 and <= 6 ? (BookFormat)SelectedFormatIndex : null,
             SelectedStatusIndex is >= 1 and <= 3 ? (ReadingStatus)(SelectedStatusIndex - 1) : null,
             SelectedTagFilter?.Tag, SelectedTagFilter?.WithoutTags == true,
-            (LibraryGrouping)Math.Clamp(SelectedGroupingIndex, 0, 2));
+            (LibraryGrouping)Math.Clamp(SelectedGroupingIndex, 0, 2),
+            FavoritesOnly,
+            SelectedShelfFilter?.Shelf,
+            (LibrarySortOrder)Math.Clamp(SelectedSortIndex, 0, 5),
+            IsSortDescending);
         var buckets = result.Groups;
         if (_activeGroupKey != null && result.ActiveGroupKey == null)
         {

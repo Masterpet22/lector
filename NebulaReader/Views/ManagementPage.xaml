@@ -13,6 +13,7 @@
                              HorizontalOptions="Center">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                 <Button ImageSource="nebula_back.png" Style="{StaticResource NebulaIconButton}"
+                        ToolTipProperties.Text="Volver a la biblioteca"
                         SemanticProperties.Description="Volver a la biblioteca" Clicked="OnBackClicked" />
                 <Label Grid.Column="1" Text="Gestión" Style="{StaticResource SectionTitleLabel}"
                        VerticalOptions="Center" />
@@ -25,8 +26,9 @@
                            LineBreakMode="WordWrap" />
                     <ProgressBar Progress="{Binding ImportFraction}" IsVisible="{Binding IsImporting}" />
                     <Label Text="{Binding PendingCoverText}" TextColor="{StaticResource TextSecondary}" />
-                    <Button ImageSource="nebula_stop.png" Style="{StaticResource NebulaIconButton}"
-                            SemanticProperties.Description="Cancelar escaneo"
+                    <Button Text="Cancelar escaneo" ImageSource="nebula_stop.png" ContentLayout="Left,8"
+                            ToolTipProperties.Text="Detener el escaneo en curso"
+                            SemanticProperties.Description="Cancelar escaneo en curso"
                             IsVisible="{Binding IsImporting}"
                             Command="{Binding CancelImportCommand}" HorizontalOptions="Start" />
                     <Label Text="{Binding ImportSummary}" IsVisible="{Binding HasImportReport}"
@@ -47,7 +49,8 @@
                             </DataTemplate>
                         </CollectionView.ItemTemplate>
                     </CollectionView>
-                    <Button ImageSource="nebula_retry.png" Style="{StaticResource NebulaIconButton}"
+                    <Button Text="Reintentar fallidos" ImageSource="nebula_retry.png" ContentLayout="Left,8"
+                            ToolTipProperties.Text="Volver a intentar la importación de los archivos con error"
                             SemanticProperties.Description="Reintentar archivos fallidos"
                             IsVisible="{Binding HasImportFailures}"
                             Command="{Binding RetryFailedImportsCommand}" HorizontalOptions="Start" />
@@ -69,15 +72,18 @@
             <Border Style="{StaticResource SectionPanel}">
                 <VerticalStackLayout Spacing="10">
                     <Label Text="APLICACIÓN" Style="{StaticResource EyebrowLabel}" />
-                    <HorizontalStackLayout Spacing="8">
-                        <Button ImageSource="nebula_settings.png" Style="{StaticResource NebulaIconButton}"
-                                WidthRequest="56" SemanticProperties.Description="Abrir Configuración"
+                    <FlexLayout Direction="Row" Wrap="Wrap" AlignItems="Center">
+                        <Button Text="Configuración" ImageSource="nebula_settings.png" ContentLayout="Left,8"
+                                Margin="0,0,8,8"
+                                ToolTipProperties.Text="Abrir preferencias y ajustes de la aplicación"
+                                SemanticProperties.Description="Abrir Configuración"
                                 Command="{Binding OpenSettingsCommand}" />
-                        <Button ImageSource="{Binding FullScreenIcon}" Style="{StaticResource NebulaIconButton}"
-                                WidthRequest="56"
+                        <Button Text="{Binding FullScreenButtonLabel}" ImageSource="{Binding FullScreenIcon}" ContentLayout="Left,8"
+                                Margin="0,0,8,8"
+                                ToolTipProperties.Text="Alternar modo pantalla completa"
                                 SemanticProperties.Description="{Binding FullScreenButtonLabel}"
                                 Command="{Binding ToggleFullScreenCommand}" />
-                    </HorizontalStackLayout>
+                    </FlexLayout>
                 </VerticalStackLayout>
             </Border>
 

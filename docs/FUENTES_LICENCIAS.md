@@ -13,3 +13,5 @@ Todas las fuentes incrustadas en `NebulaReader/Resources/Fonts/` se distribuyen 
 | **JetBrains Mono** | `JetBrainsMono-Regular.ttf` | JetBrains s.r.o. | SIL OFL 1.1 |
 
 Las familias genéricas `Serif`, `Sans-serif` y `Monospace` utilizan las tipografías nativas del sistema operativo del dispositivo sin redistribuir archivos propietarios (p. ej. Georgia/Arial/Consolas en Windows y Noto Serif/Roboto/DroidSansMono en Android).
+
+**Nota técnica sobre subconjuntos (*subsetting*):** `Inter-Regular.ttf`, `Literata-Regular.ttf`, `Merriweather-Regular.ttf` y `JetBrainsMono-Regular.ttf` se optimizaron con `fontTools.subset` conservando intactas todas las tablas de nombres, autoría, licencia SIL OFL 1.1, características OpenType/kerning (`--layout-features=*`) y cobertura completa de latín básico, español/europeo (`Latin-1`, `Latin Extended-A/B/Additional`), puntuación tipográfica, moneda, flechas, operadores matemáticos y dibujo de cajas (reduciendo 673 KB en activos y carga base64 en WebView).

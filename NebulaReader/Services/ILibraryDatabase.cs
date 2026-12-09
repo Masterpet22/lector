@@ -37,10 +37,21 @@ public interface ILibraryDatabase
     Task UpdateDetailsAsync(string bookId, string title, string? series, bool titleEdited, bool seriesEdited, CancellationToken ct = default);
     Task UpdateSeriesAsync(IReadOnlyCollection<string> bookIds, string? series, CancellationToken ct = default);
     Task UpdateTagsAsync(string bookId, string? tags, bool editedManually, CancellationToken ct = default);
+    Task SetFavoriteAsync(string bookId, bool isFavorite, CancellationToken ct = default) => Task.CompletedTask;
+    Task UpdateShelfAsync(string bookId, string? shelf, CancellationToken ct = default) => Task.CompletedTask;
+    Task SaveReadingSessionAsync(ReadingSession session, CancellationToken ct = default) => Task.CompletedTask;
+    Task<IReadOnlyList<ReadingSession>> GetReadingSessionsAsync(string? bookId = null, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<ReadingSession>>(Array.Empty<ReadingSession>());
     Task UpdateDocumentMetadataAsync(string bookId, DocumentMetadataEdit metadata, CancellationToken ct = default);
     Task SetReadingStatusAsync(string bookId, ReadingStatus status, int page, CancellationToken ct = default);
     Task RelocateBookAsync(string bookId, string filePath, CancellationToken ct = default);
     Task UpdateCoverResultAsync(string bookId, string? coverPath, int pageCount, string? error, string? expectedPath = null, CancellationToken ct = default);
     Task UpdateFingerprintAsync(string bookId, string fingerprint, string expectedPath, CancellationToken ct = default);
+    Task<IReadOnlyList<BookBookmark>> GetAllBookBookmarksAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<EpubBookmark>> GetAllEpubBookmarksAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<FragmentComment>> GetAllFragmentCommentsAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<TextHighlight>> GetAllTextHighlightsAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<PdfPageDrawing>> GetAllPdfDrawingsAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<BookReaderPreferences>> GetAllReaderPreferencesAsync(CancellationToken ct = default);
 }
 

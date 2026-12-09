@@ -62,7 +62,13 @@ public partial class SettingsViewModel : BaseViewModel
     }
 
     [ObservableProperty]
+    public partial string CacheUsageSummary { get; set; } = "Calculando espacio ocupado…";
+
+    [ObservableProperty]
     public partial string CacheStatusMessage { get; set; } = string.Empty;
+
+    public bool HasOcrCache { get; private set; }
+    public long OcrCacheBytes { get; private set; }
 
     [ObservableProperty]
     public partial string FolderStatusMessage { get; set; } = string.Empty;
@@ -102,6 +108,73 @@ public partial class SettingsViewModel : BaseViewModel
     public IReadOnlyList<string> TextFontOptions { get; } =
         TextFontCatalog.Options.Select(option => option.DisplayName).ToArray();
 
+    public IReadOnlyList<string> TextThemeOptions { get; } =
+    [
+        "Claro",
+        "Oscuro",
+        "Sepia / Cálido"
+    ];
+
+    public IReadOnlyList<string> TextLineSpacingOptions { get; } =
+    [
+        "Compacto (1.4×)",
+        "Cómodo (1.65×)",
+        "Amplio (1.95×)"
+    ];
+
+    public IReadOnlyList<string> TextMarginsOptions { get; } =
+    [
+        "Estrecho",
+        "Normal",
+        "Amplio"
+    ];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedTextThemeLabel))]
+    [NotifyPropertyChangedFor(nameof(TextPreviewBackgroundColor))]
+    [NotifyPropertyChangedFor(nameof(TextPreviewTextColor))]
+    public partial int SelectedTextThemeIndex { get; set; }
+
+    public string SelectedTextThemeLabel => TextThemeOptions.ElementAtOrDefault(SelectedTextThemeIndex) ?? TextThemeOptions[0];
+    public Color TextPreviewBackgroundColor => Color.FromArgb(ReadingTextStyle.GetCanvasColorHex((TextReaderTheme)Math.Clamp(SelectedTextThemeIndex, 0, 2)));
+    public Color TextPreviewTextColor => Color.FromArgb(ReadingTextStyle.GetTextColorHex((TextReaderTheme)Math.Clamp(SelectedTextThemeIndex, 0, 2)));
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedTextLineSpacingLabel))]
+    [NotifyPropertyChangedFor(nameof(TextPreviewLineHeight))]
+    public partial int SelectedTextLineSpacingIndex { get; set; } = 1;
+
+    public string SelectedTextLineSpacingLabel => TextLineSpacingOptions.ElementAtOrDefault(SelectedTextLineSpacingIndex) ?? TextLineSpacingOptions[1];
+    public double TextPreviewLineHeight => ReadingTextStyle.GetLineHeightValue((TextLineSpacing)Math.Clamp(SelectedTextLineSpacingIndex, 0, 2));
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedTextMarginsLabel))]
+    [NotifyPropertyChangedFor(nameof(TextPreviewPadding))]
+    public partial int SelectedTextMarginsIndex { get; set; } = 1;
+
+    public string SelectedTextMarginsLabel => TextMarginsOptions.ElementAtOrDefault(SelectedTextMarginsIndex) ?? TextMarginsOptions[1];
+    public Thickness TextPreviewPadding => (TextHorizontalMargins)Math.Clamp(SelectedTextMarginsIndex, 0, 2) switch
+    {
+        TextHorizontalMargins.Narrow => new Thickness(8, 12),
+        TextHorizontalMargins.Wide => new Thickness(26, 12),
+        _ => new Thickness(16, 12)
+    };
+
+    partial void OnSelectedTextThemeIndexChanged(int value)
+    {
+        if (value is >= 0 and <= 2) _settingsService.DefaultTextTheme = (TextReaderTheme)value;
+    }
+
+    partial void OnSelectedTextLineSpacingIndexChanged(int value)
+    {
+        if (value is >= 0 and <= 2) _settingsService.DefaultTextLineSpacing = (TextLineSpacing)value;
+    }
+
+    partial void OnSelectedTextMarginsIndexChanged(int value)
+    {
+        if (value is >= 0 and <= 2) _settingsService.DefaultTextHorizontalMargins = (TextHorizontalMargins)value;
+    }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TextPreviewFont))]
     [NotifyPropertyChangedFor(nameof(SelectedTextFontLabel))]
@@ -135,6 +208,9 @@ public partial class SettingsViewModel : BaseViewModel
     {
         SelectedTextFontIndex = 0;
         DefaultTextSize = 100;
+        SelectedTextThemeIndex = (int)TextReaderTheme.Light;
+        SelectedTextLineSpacingIndex = (int)TextLineSpacing.Comfortable;
+        SelectedTextMarginsIndex = (int)TextHorizontalMargins.Normal;
     }
 
     [ObservableProperty]
@@ -142,6 +218,9 @@ public partial class SettingsViewModel : BaseViewModel
 
     [ObservableProperty]
     public partial bool SepiaFilterEnabled { get; set; }
+
+    [ObservableProperty]
+    public partial bool OledWarmDimEnabled { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ReadingDirectionIcon))]
@@ -199,6 +278,9 @@ public partial class SettingsViewModel : BaseViewModel
         _settingsService = settingsService;
         SelectedTextFontIndex = TextFontCatalog.IndexOf(_settingsService.DefaultTextFontFamily);
         DefaultTextSize = _settingsService.DefaultTextFontPercent;
+        SelectedTextThemeIndex = (int)_settingsService.DefaultTextTheme;
+        SelectedTextLineSpacingIndex = (int)_settingsService.DefaultTextLineSpacing;
+        SelectedTextMarginsIndex = (int)_settingsService.DefaultTextHorizontalMargins;
         _fullScreenService = fullScreenService;
         _importedFolderStore = importedFolderStore;
         _pageCacheService = pageCacheService;
@@ -207,6 +289,7 @@ public partial class SettingsViewModel : BaseViewModel
 
         NightReadingModeEnabled = _settingsService.VisualFilter == ReaderVisualFilter.NightInvert;
         SepiaFilterEnabled = _settingsService.VisualFilter == ReaderVisualFilter.Sepia;
+        OledWarmDimEnabled = _settingsService.VisualFilter == ReaderVisualFilter.OledWarmDim;
         RightToLeftMangaMode = _settingsService.RightToLeftMangaMode;
         VolumeButtonNavigationEnabled = _settingsService.VolumeButtonNavigationEnabled;
         SelectedLayoutModeIndex = _settingsService.LayoutMode switch
@@ -346,15 +429,59 @@ public partial class SettingsViewModel : BaseViewModel
         }
     }
 
+    public async Task RefreshCacheUsageAsync()
+    {
+        try
+        {
+            var cacheDir = FileSystem.CacheDirectory;
+            var tempSolidDir = Path.Combine(Path.GetTempPath(), "nebula_stream_cache");
+            var snapshot = await Task.Run(() => CacheStorageInspector.Measure(cacheDir, tempSolidDir));
+            HasOcrCache = snapshot.HasOcrCache;
+            OcrCacheBytes = snapshot.OcrBytes;
+            CacheUsageSummary = snapshot.FormatSummary();
+        }
+        catch
+        {
+            HasOcrCache = false;
+            OcrCacheBytes = 0;
+            CacheUsageSummary = "Espacio ocupado en caché no disponible.";
+        }
+    }
+
     [RelayCommand]
-    private async Task ClearCacheAsync()
+    private Task ClearCacheAsync() => ClearCacheWithOptionsAsync(includeOcrCache: false);
+
+    public async Task ClearCacheWithOptionsAsync(bool includeOcrCache)
     {
         CacheStatusMessage = string.Empty;
         try
         {
+            var cacheDir = FileSystem.CacheDirectory;
+            var tempSolidDir = Path.Combine(Path.GetTempPath(), "nebula_stream_cache");
+            var before = await Task.Run(() => CacheStorageInspector.Measure(cacheDir, tempSolidDir));
+
             _pageCacheService.ClearAll();
             await _libraryService.ClearCoverCacheAsync();
-            CacheStatusMessage = "Caché borrada. Las portadas se regenerarán al abrir la biblioteca.";
+
+            await Task.Run(() =>
+            {
+                CacheStorageInspector.ClearDirectoryContents(Path.Combine(cacheDir, CacheStorageInspector.StreamCacheFolderName));
+                CacheStorageInspector.ClearDirectoryContents(tempSolidDir);
+                if (includeOcrCache)
+                {
+                    CacheStorageInspector.ClearDirectoryContents(Path.Combine(cacheDir, CacheStorageInspector.PdfOcrFolderName));
+                }
+            });
+
+            var after = await Task.Run(() => CacheStorageInspector.Measure(cacheDir, tempSolidDir));
+            HasOcrCache = after.HasOcrCache;
+            OcrCacheBytes = after.OcrBytes;
+            CacheUsageSummary = after.FormatSummary();
+
+            var freed = Math.Max(0L, before.TotalBytes - after.TotalBytes);
+            CacheStatusMessage = includeOcrCache
+                ? $"Caché borrada ({CacheStorageInspector.FormatSize(freed)} liberados, incluido OCR). Las portadas se regenerarán al abrir la biblioteca."
+                : $"Caché borrada ({CacheStorageInspector.FormatSize(freed)} liberados). El texto OCR guardado se conservó intacto.";
         }
         catch (Exception ex)
         {
@@ -376,9 +503,10 @@ public partial class SettingsViewModel : BaseViewModel
         if (value)
         {
             SepiaFilterEnabled = false;
+            OledWarmDimEnabled = false;
             _settingsService.VisualFilter = ReaderVisualFilter.NightInvert;
         }
-        else if (!SepiaFilterEnabled)
+        else if (!SepiaFilterEnabled && !OledWarmDimEnabled)
         {
             _settingsService.VisualFilter = ReaderVisualFilter.None;
         }
@@ -389,9 +517,24 @@ public partial class SettingsViewModel : BaseViewModel
         if (value)
         {
             NightReadingModeEnabled = false;
+            OledWarmDimEnabled = false;
             _settingsService.VisualFilter = ReaderVisualFilter.Sepia;
         }
-        else if (!NightReadingModeEnabled)
+        else if (!NightReadingModeEnabled && !OledWarmDimEnabled)
+        {
+            _settingsService.VisualFilter = ReaderVisualFilter.None;
+        }
+    }
+
+    partial void OnOledWarmDimEnabledChanged(bool value)
+    {
+        if (value)
+        {
+            NightReadingModeEnabled = false;
+            SepiaFilterEnabled = false;
+            _settingsService.VisualFilter = ReaderVisualFilter.OledWarmDim;
+        }
+        else if (!NightReadingModeEnabled && !SepiaFilterEnabled)
         {
             _settingsService.VisualFilter = ReaderVisualFilter.None;
         }

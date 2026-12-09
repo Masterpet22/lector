@@ -2,6 +2,7 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:vm="clr-namespace:NebulaReader.ViewModels"
+             xmlns:svc="clr-namespace:NebulaReader.Services"
              x:Class="NebulaReader.Views.ReaderPage"
              x:DataType="vm:ReaderViewModel"
              Shell.NavBarIsVisible="False"
@@ -118,6 +119,60 @@
             </HorizontalStackLayout>
         </Border>
 
+        <!-- Control compacto flotante de auto-scroll continuo (pausa automática al tocar el lienzo) -->
+        <Border x:Name="AutoScrollPill"
+                IsVisible="False"
+                ZIndex="14"
+                HorizontalOptions="Center"
+                VerticalOptions="End"
+                Margin="12,0,12,196"
+                Padding="8,4"
+                BackgroundColor="{StaticResource HudOverlay}"
+                Stroke="{StaticResource NeonPurpleBright}"
+                StrokeThickness="1.2"
+                StrokeShape="RoundRectangle 16">
+            <HorizontalStackLayout Spacing="6" VerticalOptions="Center">
+                <Button x:Name="AutoScrollPlayPauseButton"
+                        Text="Pausar"
+                        HeightRequest="38" MinimumHeightRequest="38" MinimumWidthRequest="70"
+                        Padding="10,4" CornerRadius="10" FontSize="12"
+                        Style="{StaticResource HudButton}"
+                        SemanticProperties.Description="Pausar o reanudar auto-scroll"
+                        Clicked="OnAutoScrollPlayPauseClicked" />
+                <Button x:Name="AutoScrollSlowerButton"
+                        Text="−"
+                        WidthRequest="40" HeightRequest="38" MinimumWidthRequest="40" MinimumHeightRequest="38"
+                        Padding="0" CornerRadius="10" FontSize="16" FontAttributes="Bold"
+                        Style="{StaticResource HudButton}"
+                        ToolTipProperties.Text="Reducir velocidad de auto-scroll"
+                        SemanticProperties.Description="Reducir velocidad de auto-scroll"
+                        Clicked="OnAutoScrollSlowerClicked" />
+                <Label x:Name="AutoScrollSpeedLabel"
+                       Text="1.0×"
+                       TextColor="{StaticResource NeonPurpleBright}"
+                       FontFamily="OpenSansSemibold"
+                       FontSize="13"
+                       MinimumWidthRequest="38"
+                       HorizontalTextAlignment="Center"
+                       VerticalTextAlignment="Center" />
+                <Button x:Name="AutoScrollFasterButton"
+                        Text="+"
+                        WidthRequest="40" HeightRequest="38" MinimumWidthRequest="40" MinimumHeightRequest="38"
+                        Padding="0" CornerRadius="10" FontSize="16" FontAttributes="Bold"
+                        Style="{StaticResource HudButton}"
+                        ToolTipProperties.Text="Aumentar velocidad de auto-scroll"
+                        SemanticProperties.Description="Aumentar velocidad de auto-scroll"
+                        Clicked="OnAutoScrollFasterClicked" />
+                <Button x:Name="AutoScrollCloseButton"
+                        ImageSource="nebula_close.png"
+                        WidthRequest="38" HeightRequest="38" MinimumWidthRequest="38" MinimumHeightRequest="38"
+                        Style="{StaticResource NebulaIconButton}"
+                        ToolTipProperties.Text="Cerrar auto-scroll"
+                        SemanticProperties.Description="Cerrar auto-scroll"
+                        Clicked="OnAutoScrollCloseClicked" />
+            </HorizontalStackLayout>
+        </Border>
+
         <ActivityIndicator IsRunning="{Binding IsBusy}"
                            IsVisible="{Binding IsBusy}"
                            Color="{StaticResource NeonPurpleBright}"
@@ -146,16 +201,24 @@
                         SemanticProperties.Description="Volver a la biblioteca"
                         Command="{Binding CloseReaderCommand}" />
 
-                <Label x:Name="ReaderTitleLabel" Grid.Column="1"
-                       Text="{Binding Title}"
-                       TextColor="{StaticResource TextPrimary}"
-                       FontFamily="OpenSansSemibold"
-                       FontAttributes="Bold"
-                       FontSize="15"
-                       MaxLines="1"
-                       LineBreakMode="TailTruncation"
-                       VerticalTextAlignment="Center"
-                       HorizontalTextAlignment="Center" />
+                <VerticalStackLayout Grid.Column="1" VerticalOptions="Center" Spacing="1">
+                    <Label x:Name="ReaderTitleLabel"
+                           Text="{Binding Title}"
+                           TextColor="{StaticResource TextPrimary}"
+                           FontFamily="OpenSansSemibold"
+                           FontAttributes="Bold"
+                           FontSize="15"
+                           MaxLines="1"
+                           LineBreakMode="TailTruncation"
+                           HorizontalTextAlignment="Center" />
+                    <Label Text="{Binding EstimatedRemainingText}"
+                           IsVisible="{Binding HasEstimatedRemaining}"
+                           TextColor="{StaticResource NeonPurpleBright}"
+                           FontSize="11"
+                           MaxLines="1"
+                           LineBreakMode="TailTruncation"
+                           HorizontalTextAlignment="Center" />
+                </VerticalStackLayout>
 
                 <Button x:Name="PdfSearchHudButton" Grid.Column="2"
                         ImageSource="nebula_search.png"
@@ -232,6 +295,13 @@
                             SemanticProperties.Description="{Binding BookmarkButtonLabel}"
                             Style="{StaticResource NebulaIconButton}"
                             Command="{Binding ToggleCurrentPageBookmarkCommand}" />
+                    <Button x:Name="AutoScrollHudButton"
+                            ImageSource="nebula_layout_continuous.png"
+                            SemanticProperties.Description="Activar o pausar auto-scroll continuo"
+                            ToolTipProperties.Text="Auto-scroll continuo"
+                            Style="{StaticResource NebulaIconButton}"
+                            IsVisible="{Binding IsContinuousVertical}"
+                            Clicked="OnToggleAutoScrollClicked" />
                     <Button x:Name="PdfNotesHudButton"
                             ImageSource="nebula_notes.png"
                             SemanticProperties.Description="Abrir notas y marcadores"
@@ -239,14 +309,8 @@
                             IsVisible="{Binding IsPdfBook}"
                             Clicked="OnPdfNotesClicked" />
                     <Button x:Name="PdfDrawHudButton"
-                            Text="Lápiz"
                             ImageSource="nebula_pencil.png"
-                            ContentLayout="Left,6"
-                            FontSize="12"
-                            Padding="10,4"
-                            HeightRequest="42"
-                            MinimumHeightRequest="42"
-                            Style="{StaticResource HudButton}"
+                            Style="{StaticResource NebulaIconButton}"
                             SemanticProperties.Description="Activar modo Lápiz para dibujar en la página"
                             ToolTipProperties.Text="Activar modo Lápiz"
                             IsVisible="{Binding IsPdfBook}"
@@ -294,10 +358,21 @@
                             ContentLayout="Left,8" Style="{StaticResource HudButton}"
                             IsEnabled="{Binding IsBookPreferencesReady}"
                             Command="{Binding CycleLayoutModeCommand}" />
+                    <Button Text="{Binding CoverSoloLabel}" ImageSource="nebula_layout_single.png"
+                            ContentLayout="Left,8" Style="{StaticResource HudButton}"
+                            IsVisible="{Binding IsDoublePageEnabled}"
+                            IsEnabled="{Binding IsBookPreferencesReady}"
+                            ToolTipProperties.Text="Mostrar la página 1 sola en modo doble página"
+                            Command="{Binding ToggleCoverSoloInDoublePageCommand}" />
                     <Button Text="{Binding FitModeLabel}" ImageSource="nebula_fit.png"
                             ContentLayout="Left,8" Style="{StaticResource HudButton}"
                             IsEnabled="{Binding IsBookPreferencesReady}"
                             Command="{Binding CyclePageFitModeCommand}" />
+                    <Button Text="{Binding SmartCropLabel}" ImageSource="nebula_fit.png"
+                            ContentLayout="Left,8" Style="{StaticResource HudButton}"
+                            IsEnabled="{Binding IsBookPreferencesReady}"
+                            ToolTipProperties.Text="Recortar automáticamente márgenes blancos uniformes"
+                            Command="{Binding ToggleSmartCropMarginsCommand}" />
                     <Button Text="{Binding DirectionModeLabel}" ImageSource="{Binding ReadingDirectionIcon}"
                             ContentLayout="Left,8" Style="{StaticResource HudButton}"
                             IsEnabled="{Binding IsBookPreferencesReady}"
@@ -306,6 +381,11 @@
                             ContentLayout="Left,8" Style="{StaticResource HudButton}"
                             IsEnabled="{Binding IsBookPreferencesReady}"
                             Command="{Binding CycleVisualFilterCommand}" />
+                    <Button Text="Auto-scroll continuo" ImageSource="nebula_layout_continuous.png"
+                            ContentLayout="Left,8" Style="{StaticResource HudButton}"
+                            IsVisible="{Binding IsContinuousVertical}"
+                            ToolTipProperties.Text="Desplazamiento automático en lectura continua"
+                            Clicked="OnToggleAutoScrollClicked" />
                     <Button Text="Texto adaptable" Style="{StaticResource HudButton}"
                             IsVisible="{Binding IsPdfBook}" Clicked="OnAdaptivePdfClicked" />
                     <Button Text="Buscar en el documento" ImageSource="nebula_search.png"
@@ -348,22 +428,79 @@
                        TextColor="{StaticResource TextPrimary}"
                        FontAttributes="Bold" VerticalTextAlignment="Center" />
             </Grid>
-            <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,0,0,12">
-                <Button ImageSource="nebula_bookmark_add.png" Style="{StaticResource NebulaIconButton}"
+            <Grid x:Name="NavigationTabsGrid" Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="6" Margin="0,0,0,12">
+                <Button Text="Marcadores" ImageSource="nebula_bookmark_add.png" ContentLayout="Left,5"
+                        FontSize="12.5" Padding="6,0"
+                        HeightRequest="44" MinimumHeightRequest="44" CornerRadius="12"
+                        BackgroundColor="{StaticResource ControlSurface}"
+                        BorderColor="{StaticResource ControlBorder}" BorderWidth="1"
+                        TextColor="{StaticResource TextPrimary}"
+                        ToolTipProperties.Text="Ver marcadores del documento"
                         SemanticProperties.Description="Mostrar marcadores"
-                        Command="{Binding ShowBookmarksCommand}" />
-                <Button Grid.Column="1" ImageSource="nebula_thumbnails.png"
-                        Style="{StaticResource NebulaIconButton}"
+                        Command="{Binding ShowBookmarksCommand}">
+                    <Button.Triggers>
+                        <DataTrigger TargetType="Button" Binding="{Binding IsBookmarkListVisible}" Value="True">
+                            <Setter Property="BackgroundColor" Value="{StaticResource NeonPurpleDeep}" />
+                            <Setter Property="BorderColor" Value="{StaticResource SelectedBorder}" />
+                        </DataTrigger>
+                    </Button.Triggers>
+                </Button>
+                <Button Grid.Column="1" Text="Miniaturas" ImageSource="nebula_thumbnails.png" ContentLayout="Left,5"
+                        FontSize="12.5" Padding="6,0"
+                        HeightRequest="44" MinimumHeightRequest="44" CornerRadius="12"
+                        BackgroundColor="{StaticResource ControlSurface}"
+                        BorderColor="{StaticResource ControlBorder}" BorderWidth="1"
+                        TextColor="{StaticResource TextPrimary}"
+                        ToolTipProperties.Text="Ver miniaturas de las páginas"
                         SemanticProperties.Description="Mostrar miniaturas"
-                        Clicked="OnShowThumbnailsClicked" />
+                        Clicked="OnShowThumbnailsClicked">
+                    <Button.Triggers>
+                        <DataTrigger TargetType="Button" Binding="{Binding IsThumbnailGridVisible}" Value="True">
+                            <Setter Property="BackgroundColor" Value="{StaticResource NeonPurpleDeep}" />
+                            <Setter Property="BorderColor" Value="{StaticResource SelectedBorder}" />
+                        </DataTrigger>
+                    </Button.Triggers>
+                </Button>
+                <Button x:Name="OutlineTabButton" Grid.Column="2" Text="Índice" ImageSource="nebula_go_page.png" ContentLayout="Left,5"
+                        FontSize="12.5" Padding="6,0"
+                        HeightRequest="44" MinimumHeightRequest="44" CornerRadius="12"
+                        BackgroundColor="{StaticResource ControlSurface}"
+                        BorderColor="{StaticResource ControlBorder}" BorderWidth="1"
+                        TextColor="{StaticResource TextPrimary}"
+                        IsVisible="{Binding HasPdfOutline}"
+                        ToolTipProperties.Text="Ver índice del documento PDF"
+                        SemanticProperties.Description="Mostrar índice del PDF"
+                        Command="{Binding ShowOutlineCommand}">
+                    <Button.Triggers>
+                        <DataTrigger TargetType="Button" Binding="{Binding IsOutlineListVisible}" Value="True">
+                            <Setter Property="BackgroundColor" Value="{StaticResource NeonPurpleDeep}" />
+                            <Setter Property="BorderColor" Value="{StaticResource SelectedBorder}" />
+                        </DataTrigger>
+                    </Button.Triggers>
+                </Button>
             </Grid>
 
             <CollectionView x:Name="BookmarksView" Grid.Row="2"
                             IsVisible="{Binding IsBookmarkListVisible}"
                             ItemsSource="{Binding BookmarkPages}"
                             SelectionMode="Single"
-                            SelectionChanged="OnBookmarkSelected"
-                            EmptyView="Este documento no tiene páginas marcadas.">
+                            SelectionChanged="OnBookmarkSelected">
+                <CollectionView.EmptyView>
+                    <Border Margin="12,24" Padding="24,20" HorizontalOptions="Center" VerticalOptions="Start"
+                            MaximumWidthRequest="380"
+                            BackgroundColor="{StaticResource Surface1}"
+                            Stroke="{StaticResource SubtleBorder}" StrokeThickness="1"
+                            StrokeShape="RoundRectangle 18">
+                        <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                            <Label Text="MARCADORES" Style="{StaticResource EyebrowLabel}" HorizontalTextAlignment="Center" />
+                            <Label Text="Sin páginas marcadas" FontSize="16" FontAttributes="Bold"
+                                   TextColor="{StaticResource TextPrimary}" HorizontalTextAlignment="Center" />
+                            <Label Text="Pulsa el icono de marcador en la barra inferior para guardar páginas y volver a ellas al instante."
+                                   FontSize="12.5" TextColor="{StaticResource TextSecondary}"
+                                   HorizontalTextAlignment="Center" LineBreakMode="WordWrap" />
+                        </VerticalStackLayout>
+                    </Border>
+                </CollectionView.EmptyView>
                 <CollectionView.ItemTemplate>
                     <DataTemplate x:DataType="vm:PageNavigationItem">
                         <Border BackgroundColor="{StaticResource Surface3}"
@@ -409,6 +546,33 @@
                                            TextColor="{StaticResource NeonPurpleBright}" FontSize="12" />
                                 </Grid>
                             </VerticalStackLayout>
+                        </Border>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+
+            <CollectionView x:Name="OutlineView" Grid.Row="2"
+                            IsVisible="{Binding IsOutlineListVisible}"
+                            ItemsSource="{Binding OutlineItems}"
+                            ItemSizingStrategy="MeasureFirstItem"
+                            SelectionMode="Single"
+                            SelectionChanged="OnOutlineSelected">
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="svc:PdfOutlineItem">
+                        <Border BackgroundColor="{StaticResource Surface3}"
+                                Stroke="{StaticResource SubtleBorder}"
+                                StrokeShape="RoundRectangle 12"
+                                Padding="14,10" Margin="0,0,14,6">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <Label Text="{Binding IndentedTitle}"
+                                       TextColor="{StaticResource TextPrimary}"
+                                       LineBreakMode="TailTruncation"
+                                       VerticalTextAlignment="Center" />
+                                <Label Grid.Column="1" Text="{Binding PageLabel}"
+                                       TextColor="{StaticResource NeonPurpleBright}"
+                                       FontSize="12"
+                                       VerticalTextAlignment="Center" />
+                            </Grid>
                         </Border>
                     </DataTemplate>
                 </CollectionView.ItemTemplate>

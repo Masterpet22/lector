@@ -2,7 +2,7 @@ namespace NebulaReader.Services;
 
 public static class DocumentFileTypes
 {
-    public static IReadOnlyList<string> Extensions { get; } = Array.AsReadOnly(new[] { ".cbz", ".cbr", ".pdf", ".epub" });
+    public static IReadOnlyList<string> Extensions { get; } = Array.AsReadOnly(new[] { ".cbz", ".cbr", ".cb7", ".cbt", ".pdf", ".epub" });
 
     public static IReadOnlyList<string> GetPathsFromArguments(IEnumerable<string> arguments)
     {

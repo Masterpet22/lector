@@ -70,8 +70,7 @@ public sealed partial class PdfBookSource
         {
             ct.ThrowIfCancellationRequested();
 
-            Interlocked.Increment(ref _activeRenderWaiters);
-            try
+            using (_renderPriorityGate.EnterHighPriority())
             {
                 lock (_renderLock)
                 {
@@ -84,10 +83,6 @@ public sealed partial class PdfBookSource
                     return memoryStream;
                 }
             }
-            finally
-            {
-                Interlocked.Decrement(ref _activeRenderWaiters);
-            }
         }, ct);
     }
 
@@ -97,8 +92,7 @@ public sealed partial class PdfBookSource
         {
             ct.ThrowIfCancellationRequested();
 
-            Interlocked.Increment(ref _activeRenderWaiters);
-            try
+            using (_renderPriorityGate.EnterHighPriority())
             {
                 Bitmap bitmap;
                 lock (_renderLock)
@@ -111,10 +105,6 @@ public sealed partial class PdfBookSource
                 {
                     return CopyAndroidBitmapToSkBitmap(bitmap);
                 }
-            }
-            finally
-            {
-                Interlocked.Decrement(ref _activeRenderWaiters);
             }
         }, ct);
     }
@@ -202,10 +192,7 @@ public sealed partial class PdfBookSource
         {
             if (ct.IsCancellationRequested || _disposed) return null;
 
-            while (Volatile.Read(ref _activeRenderWaiters) > 0)
-            {
-                await Task.Delay(12, ct).ConfigureAwait(false);
-            }
+            await _renderPriorityGate.WaitForIdleAsync(ct).ConfigureAwait(false);
 
             lock (_renderLock)
             {

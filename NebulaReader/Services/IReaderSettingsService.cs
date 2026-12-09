@@ -19,4 +19,7 @@ public interface IReaderSettingsService
     PageFitMode PageFitMode { get; set; }
     TextFontFamily DefaultTextFontFamily { get; set; }
     int DefaultTextFontPercent { get; set; }
+    TextReaderTheme DefaultTextTheme { get; set; }
+    TextLineSpacing DefaultTextLineSpacing { get; set; }
+    TextHorizontalMargins DefaultTextHorizontalMargins { get; set; }
 }

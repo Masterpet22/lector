@@ -10,8 +10,29 @@ namespace NebulaReader.Views;
 /// <summary>Uses WebView's native text selection so handles, mouse, keyboard and scroll stay aligned.</summary>
 internal static class TextWebInteraction
 {
+    public const string ImmersiveToggleUrl = "nebula-ui://toggle-chrome";
+
     public sealed record SelectionAnchor(int Start, int Length, string Quote, string AnchorText,
         string Prefix, string Suffix);
+
+    public static async Task InstallImmersiveTapHandlerAsync(WebView web)
+    {
+        const string script = "(() => {if(window.__nebulaImmersiveTapInstalled)return true;" +
+            "window.__nebulaImmersiveTapInstalled=true;" +
+            "let downX=0,downY=0,downTime=0;" +
+            "document.addEventListener('pointerdown',(e)=>{downX=e.clientX;downY=e.clientY;downTime=Date.now();},{passive:true});" +
+            "document.addEventListener('click',(e)=>{" +
+            "if(e.defaultPrevented||e.button!==0)return;" +
+            "if(Date.now()-downTime>450)return;" +
+            "if(Math.hypot(e.clientX-downX,e.clientY-downY)>14)return;" +
+            "const sel=window.getSelection?.();if(sel&&!sel.isCollapsed&&sel.toString().trim().length>0)return;" +
+            "if(e.target&&e.target.closest&&e.target.closest('a,button,input,textarea,select,label,mark'))return;" +
+            "const rx=e.clientX/Math.max(1,window.innerWidth),ry=e.clientY/Math.max(1,window.innerHeight);" +
+            "if(rx>=0.15&&rx<=0.85&&ry>=0.12&&ry<=0.88){window.location.href='" + ImmersiveToggleUrl + "';}" +
+            "},false);return true;})()";
+        try { await web.EvaluateJavaScriptAsync(script); }
+        catch { /* Document remains readable even if tap handler cannot be attached. */ }
+    }
 
     public sealed record WebHighlightSpan(string Id, int Start, int Length, string CssBackground, bool IsComment = false);
 
@@ -176,7 +197,7 @@ internal sealed class TextSelectionBar : ContentView
     private readonly Func<TextWebInteraction.SelectionAnchor, Task<TextHighlight?>>? _findHighlight;
     private readonly Func<TextHighlight, Task>? _onDeleteHighlight;
     private readonly HorizontalStackLayout _paletteRow;
-    private readonly Dictionary<string, Button> _swatches = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Border> _swatches = new(StringComparer.Ordinal);
     private readonly Button _removeButton;
     private IDispatcherTimer? _timer;
     private bool _reading;
@@ -214,8 +235,8 @@ internal sealed class TextSelectionBar : ContentView
                 HeightRequest = 38,
                 MinimumHeightRequest = 38,
                 CornerRadius = 10,
-                BackgroundColor = Color.FromArgb("#211C35"),
-                BorderColor = Color.FromArgb("#3A2F5E"),
+                BackgroundColor = NebulaTheme.ControlSurface,
+                BorderColor = NebulaTheme.ControlBorder,
                 BorderWidth = 1,
                 TextColor = Colors.White
             };
@@ -267,27 +288,38 @@ internal sealed class TextSelectionBar : ContentView
         _paletteRow = new HorizontalStackLayout
         {
             IsVisible = false,
-            Spacing = 6,
-            Padding = new Thickness(2, 2),
+            Spacing = 2,
+            Padding = new Thickness(2, 0),
             HorizontalOptions = LayoutOptions.Center
         };
         foreach (var option in HighlightColors.Palette)
         {
             var colorOpt = option;
-            var swatch = new Button
+            var swatchVisual = new Border
             {
-                WidthRequest = 30,
-                HeightRequest = 30,
-                MinimumWidthRequest = 30,
-                MinimumHeightRequest = 30,
-                CornerRadius = 15,
-                Padding = 0,
+                WidthRequest = 28,
+                HeightRequest = 28,
+                HorizontalOptions = LayoutOptions.Center,
+                VerticalOptions = LayoutOptions.Center,
                 BackgroundColor = Color.FromArgb(colorOpt.SwatchHex),
-                BorderColor = Color.FromArgb("#3A2F5E"),
-                BorderWidth = 1.5
+                Stroke = NebulaTheme.ControlBorder,
+                StrokeThickness = 1.5,
+                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
+                InputTransparent = true
             };
-            SemanticProperties.SetDescription(swatch, $"Resaltar en {colorOpt.Label}");
-            swatch.Clicked += async (_, _) =>
+            var hitButton = new Button
+            {
+                WidthRequest = 44,
+                HeightRequest = 44,
+                MinimumWidthRequest = 44,
+                MinimumHeightRequest = 44,
+                Padding = 0,
+                BackgroundColor = Colors.Transparent,
+                BorderWidth = 0
+            };
+            SemanticProperties.SetDescription(hitButton, $"Resaltar en {colorOpt.Label}");
+            ToolTipProperties.SetText(hitButton, $"Resaltar en {colorOpt.Label}");
+            hitButton.Clicked += async (_, _) =>
             {
                 var anchor = await TextWebInteraction.ReadSelectionAnchorAsync(_web);
                 if (anchor == null)
@@ -300,8 +332,11 @@ internal sealed class TextSelectionBar : ContentView
                 await ClearAsync();
                 if (_onHighlight != null) await _onHighlight(anchor, colorOpt.Key);
             };
-            _swatches[colorOpt.Key] = swatch;
-            _paletteRow.Children.Add(swatch);
+            var swatchHost = new Grid { WidthRequest = 44, HeightRequest = 44 };
+            swatchHost.Add(swatchVisual);
+            swatchHost.Add(hitButton);
+            _swatches[colorOpt.Key] = swatchVisual;
+            _paletteRow.Children.Add(swatchHost);
         }
 
         _removeButton = new Button
@@ -315,8 +350,8 @@ internal sealed class TextSelectionBar : ContentView
             HeightRequest = 32,
             MinimumHeightRequest = 32,
             CornerRadius = 10,
-            BackgroundColor = Color.FromArgb("#3A1D2E"),
-            BorderColor = Color.FromArgb("#7A3458"),
+            BackgroundColor = NebulaTheme.DestructiveActionSurface,
+            BorderColor = NebulaTheme.DestructiveActionBorder,
             BorderWidth = 1,
             TextColor = Colors.White,
             IsVisible = false
@@ -366,8 +401,8 @@ internal sealed class TextSelectionBar : ContentView
         };
         Content = new Border
         {
-            BackgroundColor = Color.FromArgb("#E60D0B18"),
-            Stroke = Color.FromArgb("#2A2346"),
+            BackgroundColor = NebulaTheme.HudOverlay,
+            Stroke = NebulaTheme.SubtleBorder,
             StrokeThickness = 1,
             StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
             Padding = new Thickness(6, 4),
@@ -381,8 +416,8 @@ internal sealed class TextSelectionBar : ContentView
         foreach (var (key, swatch) in _swatches)
         {
             var selected = string.Equals(key, normalized, StringComparison.Ordinal);
-            swatch.BorderColor = selected ? Colors.White : Color.FromArgb("#3A2F5E");
-            swatch.BorderWidth = selected ? 2.5 : 1.5;
+            swatch.Stroke = selected ? Colors.White : NebulaTheme.ControlBorder;
+            swatch.StrokeThickness = selected ? 2.5 : 1.5;
         }
         _removeButton.IsVisible = showRemove;
     }

@@ -17,6 +17,9 @@ public sealed class ReaderSettingsService : IReaderSettingsService
     private const string PageFitModeKey = "reader_page_fit_mode";
     private const string TextFamilyKey = "reader_text_family";
     private const string TextSizeKey = "reader_text_size";
+    private const string TextThemeKey = "reader_text_theme";
+    private const string TextLineSpacingKey = "reader_text_line_spacing";
+    private const string TextMarginsKey = "reader_text_margins";
 
     public TextFontFamily DefaultTextFontFamily
     {
@@ -28,6 +31,60 @@ public sealed class ReaderSettingsService : IReaderSettingsService
     {
         get => Math.Clamp(AppPreferences.Get(TextSizeKey, 100), 70, 200);
         set { AppPreferences.Set(TextSizeKey, Math.Clamp(value, 70, 200)); NotifyChanged(); }
+    }
+
+    public TextReaderTheme DefaultTextTheme
+    {
+        get
+        {
+            if (AppPreferences.ContainsKey(TextThemeKey))
+            {
+                var raw = AppPreferences.Get(TextThemeKey, (int)TextReaderTheme.Light);
+                if (Enum.IsDefined(typeof(TextReaderTheme), raw)) return (TextReaderTheme)raw;
+            }
+            return VisualFilter switch
+            {
+                ReaderVisualFilter.NightInvert => TextReaderTheme.Dark,
+                ReaderVisualFilter.Sepia => TextReaderTheme.Sepia,
+                _ => TextReaderTheme.Light
+            };
+        }
+        set
+        {
+            if (!Enum.IsDefined(value)) return;
+            AppPreferences.Set(TextThemeKey, (int)value);
+            NotifyChanged();
+        }
+    }
+
+    public TextLineSpacing DefaultTextLineSpacing
+    {
+        get
+        {
+            var raw = AppPreferences.Get(TextLineSpacingKey, (int)TextLineSpacing.Comfortable);
+            return Enum.IsDefined(typeof(TextLineSpacing), raw) ? (TextLineSpacing)raw : TextLineSpacing.Comfortable;
+        }
+        set
+        {
+            if (!Enum.IsDefined(value)) return;
+            AppPreferences.Set(TextLineSpacingKey, (int)value);
+            NotifyChanged();
+        }
+    }
+
+    public TextHorizontalMargins DefaultTextHorizontalMargins
+    {
+        get
+        {
+            var raw = AppPreferences.Get(TextMarginsKey, (int)TextHorizontalMargins.Normal);
+            return Enum.IsDefined(typeof(TextHorizontalMargins), raw) ? (TextHorizontalMargins)raw : TextHorizontalMargins.Normal;
+        }
+        set
+        {
+            if (!Enum.IsDefined(value)) return;
+            AppPreferences.Set(TextMarginsKey, (int)value);
+            NotifyChanged();
+        }
     }
 
     private readonly WeakEventManager _settingsChangedWeakEvent = new();

@@ -95,11 +95,31 @@ public class TextFontCatalogTests
             }
 
             Assert.Equal(string.Empty, TextFontCatalog.GetEmbeddedFontFaceCss(TextFontFamily.Serif));
+
+            // PDF adaptable must allow data: fonts in CSP so bundled @font-face rules actually render.
+            var samplePage = new PdfTextPage(1, 595, 842,
+                [new PdfTextElement("Texto de prueba en PDF adaptable.", 50, 700, 500, 730)], []);
+            var html = PdfAdaptiveHtmlBuilder.Build(samplePage, new BookReaderPreferences
+            {
+                TextFontFamily = TextFontFamily.Literata,
+                TextFontPercent = 110
+            });
+            Assert.Contains("font-src data:;", html);
+            Assert.Contains("@font-face{font-family:'Literata';", html);
         }
         finally
         {
             TextFontCatalog.FontAssetLoader = previousLoader;
         }
+    }
+
+    [Fact]
+    public void UnusedPlaceholderImagesAreRemovedFromBundledResources()
+    {
+        var imagesDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..",
+            "NebulaReader", "Resources", "Images"));
+        Assert.False(File.Exists(Path.Combine(imagesDir, "nebula_brand.png")));
+        Assert.False(File.Exists(Path.Combine(imagesDir, "dotnet_bot.png")));
     }
 
     [Fact]

@@ -76,13 +76,15 @@ public static class PdfAdaptiveHtmlBuilder
     public static string Build(PdfTextPage page, BookReaderPreferences preferences)
     {
         var output = new StringBuilder("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=5'>");
-        output.Append("<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'\">");
+        output.Append("<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'\">");
         output.Append("<style>html{background:#fff;}body{max-width:50rem;margin:auto;padding:1.2rem 1.4rem 4rem;line-height:1.65;overflow-wrap:break-word;}p{margin:0 0 1em;white-space:pre-line;}img{max-width:100%;height:auto;display:block;margin:1em auto;}");
         output.Append("img.pdf-inline-img{display:inline-block;width:auto;max-width:100%;margin:0 .16em;vertical-align:-0.08em;}");
         output.Append(".pdf-image-row{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:.6em;margin:1em 0;}.pdf-image-row img{margin:0;}");
         output.Append("body.image-only{max-width:none;padding:.5rem .5rem 4rem;}body.image-only img{width:100%;margin:0 auto 1rem;}");
+        output.Append("</style><style id='nebula-font-face'>");
+        output.Append(ReadingTextStyle.BuildFontFaceCss(preferences));
         output.Append("</style><style id='nebula-reader-style'>");
-        output.Append(ReadingTextStyle.BuildCss(preferences));
+        output.Append(ReadingTextStyle.BuildThemeAndTypeCss(preferences));
         output.Append(page.HasText ? "</style></head><body>" : "</style></head><body class='image-only'>");
 
         var columns = BuildColumns(page.Text);

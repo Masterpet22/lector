@@ -20,24 +20,24 @@ internal sealed record NebulaDialogOption(
 /// </summary>
 internal static class NebulaDialog
 {
-    private static readonly Color BackdropColor = Color.FromArgb("#D908070E");
-    private static readonly Color CardBg = Color.FromArgb("#12101E");
-    private static readonly Color CardBorder = Color.FromArgb("#9D4EDD");
-    private static readonly Color Surface2 = Color.FromArgb("#1C1830");
-    private static readonly Color Surface3 = Color.FromArgb("#272142");
-    private static readonly Color SubtleBorder = Color.FromArgb("#2A2346");
-    private static readonly Color NeonPurple = Color.FromArgb("#B026FF");
-    private static readonly Color NeonPurpleBright = Color.FromArgb("#D884FF");
-    private static readonly Color NeonPurpleDeep = Color.FromArgb("#7C3AED");
-    private static readonly Color TextPrimary = Color.FromArgb("#F5F3FF");
-    private static readonly Color TextSecondary = Color.FromArgb("#C8BFE6");
-    private static readonly Color TextMuted = Color.FromArgb("#9F94C4");
-    private static readonly Color DestructiveBg = Color.FromArgb("#2E1424");
-    private static readonly Color DestructiveHoverBg = Color.FromArgb("#421931");
-    private static readonly Color DestructiveBorder = Color.FromArgb("#9F1239");
-    private static readonly Color DestructiveAccent = Color.FromArgb("#FB7185");
-    private static readonly Color DestructiveText = Color.FromArgb("#FFE4E6");
-    private static readonly Color ErrorText = Color.FromArgb("#FDA4AF");
+    private static Color BackdropColor => NebulaTheme.BackdropOverlay;
+    private static Color CardBg => NebulaTheme.Surface1;
+    private static Color CardBorder => NebulaTheme.NeonBorder;
+    private static Color Surface2 => NebulaTheme.Surface2;
+    private static Color Surface3 => NebulaTheme.Surface3;
+    private static Color SubtleBorder => NebulaTheme.SubtleBorder;
+    private static Color NeonPurple => NebulaTheme.NeonPurple;
+    private static Color NeonPurpleBright => NebulaTheme.NeonPurpleBright;
+    private static Color NeonPurpleDeep => NebulaTheme.NeonPurpleDeep;
+    private static Color TextPrimary => NebulaTheme.TextPrimary;
+    private static Color TextSecondary => NebulaTheme.Gray200;
+    private static Color TextMuted => NebulaTheme.Gray300;
+    private static Color DestructiveBg => NebulaTheme.DestructiveBg;
+    private static Color DestructiveHoverBg => NebulaTheme.DestructiveHoverBg;
+    private static Color DestructiveBorder => NebulaTheme.DestructiveBorder;
+    private static Color DestructiveAccent => NebulaTheme.DestructiveAccent;
+    private static Color DestructiveText => NebulaTheme.DestructiveText;
+    private static Color ErrorText => NebulaTheme.ErrorText;
 
     public static ModalDismissCoordinator DismissCoordinator { get; } = new();
 
@@ -603,6 +603,45 @@ internal static class NebulaDialog
         return button;
     }
 
+    public static async Task<TResult> ShowCustomAsync<TResult>(
+        Page? owner,
+        string eyebrow,
+        string title,
+        string? message,
+        Func<Action<TResult>, View?> buildBody,
+        string? acceptText = "Aceptar",
+        string? cancelText = "Cancelar",
+        string? secondaryText = null,
+        Func<TResult>? secondaryResult = null,
+        Func<(bool Accepted, TResult? Value, string? Error)>? validateAccept = null,
+        bool isDestructiveAccept = false,
+        bool isInputPrompt = false,
+        string? icon = null,
+        double maxCardWidth = 520,
+        CancellationToken cancellationToken = default)
+    {
+        var page = ResolveHostPage(owner);
+        if (page == null) return default!;
+
+        return await ShowCoreAsync<TResult>(
+            page,
+            eyebrow,
+            title,
+            message,
+            icon,
+            acceptText: acceptText,
+            cancelText: cancelText,
+            isDestructiveAccept: isDestructiveAccept,
+            buildBody: buildBody,
+            resolveAccept: _ => validateAccept != null ? validateAccept() : (true, default!, null),
+            isInputPrompt: isInputPrompt,
+            secondaryText: secondaryText,
+            secondaryResult: secondaryResult,
+            maxCardWidth: maxCardWidth,
+            cancellationToken: cancellationToken,
+            onClosing: isInputPrompt ? DismissSoftKeyboard : null);
+    }
+
     private static async Task<TResult> ShowCoreAsync<TResult>(
         ContentPage page,
         string eyebrow,
@@ -616,7 +655,11 @@ internal static class NebulaDialog
         Func<Action<TResult>, (bool accepted, TResult? value, string? error)> resolveAccept,
         bool isInputPrompt = false,
         Action? onShown = null,
-        Action? onClosing = null)
+        Action? onClosing = null,
+        string? secondaryText = null,
+        Func<TResult>? secondaryResult = null,
+        double maxCardWidth = 520,
+        CancellationToken cancellationToken = default)
     {
         var root = EnsureRootGrid(page);
         if (root == null) return default!;
@@ -740,16 +783,32 @@ internal static class NebulaDialog
             Content = bodyContent
         };
 
-        var footer = new HorizontalStackLayout
+        var footer = new FlexLayout
+        {
+            Direction = Microsoft.Maui.Layouts.FlexDirection.Row,
+            Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap,
+            JustifyContent = !string.IsNullOrWhiteSpace(secondaryText)
+                ? Microsoft.Maui.Layouts.FlexJustify.SpaceBetween
+                : Microsoft.Maui.Layouts.FlexJustify.End,
+            AlignItems = Microsoft.Maui.Layouts.FlexAlignItems.Center
+        };
+        Button? defaultFocusButton = null;
+        if (!string.IsNullOrWhiteSpace(secondaryText))
+        {
+            var secondaryButton = CreateFooterButton(secondaryText, isPrimary: false, isDestructive: false,
+                () => Finish(secondaryResult != null ? secondaryResult() : default!));
+            secondaryButton.Margin = new Thickness(0, 0, 10, 0);
+            footer.Children.Add(secondaryButton);
+        }
+        var rightButtons = new HorizontalStackLayout
         {
             Spacing = 10,
             HorizontalOptions = LayoutOptions.End
         };
-        Button? defaultFocusButton = null;
         if (!string.IsNullOrWhiteSpace(cancelText))
         {
             var cancelButton = CreateFooterButton(cancelText, isPrimary: false, isDestructive: false, () => Finish(default!));
-            footer.Children.Add(cancelButton);
+            rightButtons.Children.Add(cancelButton);
             defaultFocusButton ??= cancelButton;
         }
         if (!string.IsNullOrWhiteSpace(acceptText))
@@ -765,9 +824,10 @@ internal static class NebulaDialog
                 }
                 Finish(value!);
             });
-            footer.Children.Add(acceptButton);
+            rightButtons.Children.Add(acceptButton);
             defaultFocusButton = acceptButton;
         }
+        footer.Children.Add(rightButtons);
 
         var cardGrid = new Grid
         {
@@ -789,7 +849,7 @@ internal static class NebulaDialog
             HorizontalOptions = LayoutOptions.Center,
             VerticalOptions = alignTopForKeyboard ? LayoutOptions.Start : LayoutOptions.Center,
             Margin = alignTopForKeyboard ? new Thickness(0, 16, 0, 12) : Thickness.Zero,
-            MaximumWidthRequest = 520,
+            MaximumWidthRequest = maxCardWidth,
             BackgroundColor = CardBg,
             Stroke = CardBorder,
             StrokeThickness = 1.5,
@@ -836,7 +896,7 @@ internal static class NebulaDialog
 
             overlay.Padding = new Thickness(pad.Left, pad.Top, pad.Right, pad.Bottom);
             card.Padding = compact ? new Thickness(16, 14) : new Thickness(20, 18);
-            card.WidthRequest = SafeAreaLayoutMath.ComputeDialogCardWidth(w, pad);
+            card.WidthRequest = Math.Min(maxCardWidth, SafeAreaLayoutMath.ComputeDialogCardWidth(w, pad, maxCardWidth));
             bodyScroll.MaximumHeightRequest = SafeAreaLayoutMath.ComputeDialogBodyMaxHeight(
                 h,
                 pad,
@@ -854,6 +914,18 @@ internal static class NebulaDialog
         void OnPageDisappearing(object? sender, EventArgs args) => Finish(default!);
         page.Disappearing += OnPageDisappearing;
         dismissReg = DismissCoordinator.Push(() => MainThread.BeginInvokeOnMainThread(() => Finish(default!)));
+        using var cancelReg = cancellationToken.CanBeCanceled
+            ? cancellationToken.Register(() => MainThread.BeginInvokeOnMainThread(() =>
+            {
+                dismissReg?.Dispose();
+                dismissReg = null;
+                if (tcs.TrySetCanceled(cancellationToken))
+                {
+                    onClosing?.Invoke();
+                    root.Children.Remove(overlay);
+                }
+            }))
+            : default;
 
         root.Children.Add(overlay);
         SyncResponsiveSize();

@@ -16,8 +16,8 @@ public partial class LibraryPage
                 Text = value ?? string.Empty,
                 Placeholder = placeholder,
                 MaxLength = maxLength,
-                TextColor = Color.FromArgb("#F5F3FF"),
-                PlaceholderColor = Color.FromArgb("#9F94C4"),
+                TextColor = NebulaTheme.TextPrimary,
+                PlaceholderColor = NebulaTheme.Gray300,
                 BackgroundColor = Colors.Transparent,
                 HorizontalOptions = LayoutOptions.Fill
             };
@@ -40,17 +40,15 @@ public partial class LibraryPage
             MaxLength = 4000,
             AutoSize = EditorAutoSizeOption.TextChanges,
             HeightRequest = 90,
-            TextColor = Color.FromArgb("#F5F3FF"),
-            PlaceholderColor = Color.FromArgb("#9F94C4"),
+            TextColor = NebulaTheme.TextPrimary,
+            PlaceholderColor = NebulaTheme.Gray300,
             BackgroundColor = Colors.Transparent
         };
         form.Children.Add(CreateMetadataSection("Descripción", description));
         var tags = AddField("Etiquetas", book.Tags, "Separa las etiquetas con comas", 1000);
 
-        DocumentMetadataEdit? editedMetadata = null;
-        bool CanSave()
+        (bool Accepted, DocumentMetadataEdit? Value, string? Error) ValidateMetadata()
         {
-            string? error = null;
             DateTime? publicationDate = null;
             var titleText = (title.Text ?? string.Empty).Trim();
             var tagValues = (tags.Text ?? string.Empty)
@@ -58,36 +56,40 @@ public partial class LibraryPage
             var normalizedTags = string.Join(", ", tagValues);
 
             if (titleText.Length == 0)
-                error = "Escribe un título para el documento.";
-            else if (!string.IsNullOrWhiteSpace(date.Text))
+                return (false, null, "Escribe un título para el documento.");
+
+            if (!string.IsNullOrWhiteSpace(date.Text))
             {
                 if (DateTime.TryParseExact(date.Text.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out var parsedDate))
                     publicationDate = parsedDate.Date;
                 else
-                    error = "La fecha debe tener el formato AAAA-MM-DD y ser válida.";
+                    return (false, null, "La fecha debe tener el formato AAAA-MM-DD y ser válida.");
             }
 
-            if (error == null && tagValues.Length > 32)
-                error = "Puedes guardar hasta 32 etiquetas.";
-            else if (error == null && normalizedTags.Length > 1000)
-                error = "Las etiquetas superan el límite de 1000 caracteres.";
-            else if (error == null && tagValues.Distinct(StringComparer.OrdinalIgnoreCase).Count() != tagValues.Length)
-                error = "Hay etiquetas repetidas. Quita las duplicadas.";
+            if (tagValues.Length > 32)
+                return (false, null, "Puedes guardar hasta 32 etiquetas.");
+            if (normalizedTags.Length > 1000)
+                return (false, null, "Las etiquetas superan el límite de 1000 caracteres.");
+            if (tagValues.Distinct(StringComparer.OrdinalIgnoreCase).Count() != tagValues.Length)
+                return (false, null, "Hay etiquetas repetidas. Quita las duplicadas.");
 
-            NebulaDialogErrorLabel.Text = error ?? string.Empty;
-            NebulaDialogErrorLabel.IsVisible = error != null;
-            if (error != null) return false;
-
-            editedMetadata = new DocumentMetadataEdit(titleText, series.Text, author.Text,
+            var edit = new DocumentMetadataEdit(titleText, series.Text, author.Text,
                 publicationDate, publisher.Text, language.Text, description.Text, normalizedTags);
-            return true;
+            return (true, edit, null);
         }
 
-        var result = await ShowNebulaDialogCoreAsync("EDITAR METADATOS", "Metadatos del documento",
+        return await NebulaDialog.ShowCustomAsync<DocumentMetadataEdit?>(
+            this,
+            "EDITAR METADATOS",
+            "Metadatos del documento",
             "Completa los campos que correspondan al documento.",
-            acceptText: "Guardar", cancelText: "Cancelar", customViews: [form], canAccept: CanSave);
-        return result == "__ACCEPT__" ? editedMetadata : null;
+            buildBody: _ => form,
+            acceptText: "Guardar",
+            cancelText: "Cancelar",
+            validateAccept: ValidateMetadata,
+            isInputPrompt: true,
+            maxCardWidth: 540);
     }
 
     private static Border CreateMetadataSection(string label, View field)
@@ -96,19 +98,90 @@ public partial class LibraryPage
         content.Children.Add(new Label
         {
             Text = label,
-            TextColor = Color.FromArgb("#D884FF"),
+            TextColor = NebulaTheme.NeonPurpleBright,
             FontFamily = "OpenSansSemibold",
             FontSize = 13
         });
         content.Children.Add(field);
         return new Border
         {
-            BackgroundColor = Color.FromArgb("#1C1830"),
-            Stroke = Color.FromArgb("#2A2346"),
+            BackgroundColor = NebulaTheme.Surface2,
+            Stroke = NebulaTheme.SubtleBorder,
             StrokeThickness = 1,
             StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
             Padding = new Thickness(12, 8),
             Content = content
         };
+    }
+
+    private async Task<(bool Accepted, string? Shelf)> ShowEditShelvesDialogAsync(BookItem book)
+    {
+        var current = new HashSet<string>(Services.LibraryBrowseService.GetShelves(book), StringComparer.OrdinalIgnoreCase);
+        var available = ViewModel.Books
+            .SelectMany(Services.LibraryBrowseService.GetShelves)
+            .Concat(Services.LibraryBrowseService.DefaultShelfPresets)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(s => s, Services.NaturalSortComparer.Instance)
+            .ToArray();
+
+        var selected = new HashSet<string>(current, StringComparer.OrdinalIgnoreCase);
+        var stack = new VerticalStackLayout { Spacing = 8 };
+        var chips = new FlexLayout { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap };
+        foreach (var shelf in available)
+        {
+            var chip = new Button
+            {
+                Text = selected.Contains(shelf) ? $"✓ {shelf}" : shelf,
+                FontSize = 13,
+                Padding = new Thickness(12, 6),
+                Margin = new Thickness(0, 0, 6, 6),
+                MinimumHeightRequest = 40,
+                CornerRadius = 12,
+                BackgroundColor = selected.Contains(shelf) ? NebulaTheme.NeonPurpleDeep : NebulaTheme.Surface2,
+                BorderColor = selected.Contains(shelf) ? NebulaTheme.SelectedBorder : NebulaTheme.SubtleBorder,
+                BorderWidth = 1,
+                TextColor = NebulaTheme.TextPrimary
+            };
+            chip.Clicked += (_, _) =>
+            {
+                if (!selected.Add(shelf)) selected.Remove(shelf);
+                var active = selected.Contains(shelf);
+                chip.Text = active ? $"✓ {shelf}" : shelf;
+                chip.BackgroundColor = active ? NebulaTheme.NeonPurpleDeep : NebulaTheme.Surface2;
+                chip.BorderColor = active ? NebulaTheme.SelectedBorder : NebulaTheme.SubtleBorder;
+            };
+            chips.Children.Add(chip);
+        }
+        stack.Children.Add(chips);
+
+        var customEntry = new Entry
+        {
+            Placeholder = "Nueva estantería (opcional, separadas por coma)",
+            TextColor = NebulaTheme.TextPrimary,
+            PlaceholderColor = NebulaTheme.Gray300,
+            BackgroundColor = Colors.Transparent,
+            MaxLength = 200
+        };
+        stack.Children.Add(CreateMetadataSection("Añadir estantería personalizada", customEntry));
+
+        var result = await NebulaDialog.ShowCustomAsync<(bool Accepted, string? Shelf)>(
+            this,
+            "ESTANTERÍAS",
+            book.Title,
+            "Elige una o varias colecciones personalizadas para organizar este documento.",
+            buildBody: _ => stack,
+            acceptText: "Guardar",
+            cancelText: "Cancelar",
+            validateAccept: () =>
+            {
+                var combined = selected.Concat(
+                    string.IsNullOrWhiteSpace(customEntry.Text) ? Array.Empty<string>() : [customEntry.Text]);
+                var normalized = Services.LibraryBrowseService.NormalizeShelves(combined);
+                return (true, (true, normalized), null);
+            },
+            isInputPrompt: true,
+            maxCardWidth: 500);
+
+        return result;
     }
 }

@@ -27,6 +27,10 @@ public partial class ReaderPage
     {
         if (e.Event == null || ViewModel?.IsReadingLocked == true) return;
         var motion = e.Event;
+        if (motion.ActionMasked == Android.Views.MotionEventActions.Down)
+        {
+            PauseAutoScroll();
+        }
         if (IsPdfDrawingMode)
         {
             if (motion.PointerCount <= 0) return;

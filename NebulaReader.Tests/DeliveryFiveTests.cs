@@ -175,6 +175,9 @@ public class DeliveryFiveTests
         public PageFitMode PageFitMode { get; set; }
         public TextFontFamily DefaultTextFontFamily { get; set; }
         public int DefaultTextFontPercent { get; set; } = 100;
+        public TextReaderTheme DefaultTextTheme { get; set; } = TextReaderTheme.Light;
+        public TextLineSpacing DefaultTextLineSpacing { get; set; } = TextLineSpacing.Comfortable;
+        public TextHorizontalMargins DefaultTextHorizontalMargins { get; set; } = TextHorizontalMargins.Normal;
     }
 
     private sealed class TestOnlineTagSettings : IOnlineTagSettings

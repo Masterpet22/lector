@@ -6,6 +6,8 @@ using System.Xml.Linq;
 using NebulaReader.Models;
 using SharpCompress.Archives;
 using SharpCompress.Archives.Rar;
+using SharpCompress.Archives.SevenZip;
+using SharpCompress.Archives.Tar;
 using SharpCompress.Readers;
 
 namespace NebulaReader.Services;
@@ -49,7 +51,7 @@ public static partial class BookMetadataExtractor
     private static readonly HashSet<string> GenericTagStoplist = new(StringComparer.OrdinalIgnoreCase)
     {
         "manga", "manhwa", "manhua", "comic", "comics", "cómic", "cómics", "bd", "graphic novel",
-        "novela grafica", "novela gráfica", "pdf", "cbz", "cbr", "epub", "ebook", "book", "libro",
+        "novela grafica", "novela gráfica", "pdf", "cbz", "cbr", "cb7", "cbt", "epub", "ebook", "book", "libro",
         "action", "accion", "acción", "adventure", "aventura", "adventures", "aventuras",
         "fantasy", "fantasia", "fantasía", "sci-fi", "scifi", "science fiction", "ciencia ficcion",
         "ciencia ficción", "horror", "terror", "romance", "comedy", "comedia", "drama",
@@ -73,6 +75,8 @@ public static partial class BookMetadataExtractor
             {
                 BookFormat.Cbz => ExtractFromCbzStream(stream),
                 BookFormat.Cbr => ExtractFromCbrStream(stream),
+                BookFormat.Cb7 => ExtractFromSevenZipStream(stream),
+                BookFormat.Cbt => ExtractFromTarStream(stream),
                 BookFormat.Pdf => ExtractFromPdfStream(stream),
                 BookFormat.Epub => ExtractFromEpubStream(stream, fallbackTitle),
                 _ => new BookMetadata(null, Array.Empty<string>(), null)
@@ -663,6 +667,37 @@ public static partial class BookMetadataExtractor
     private static BookMetadata ExtractFromCbrStream(Stream stream)
     {
         using var archive = RarArchive.OpenArchive(stream, new SharpCompress.Readers.ReaderOptions { LeaveStreamOpen = true });
+        var comicInfoEntry = archive.Entries.FirstOrDefault(e =>
+            !e.IsDirectory &&
+            !string.IsNullOrWhiteSpace(e.Key) &&
+            Path.GetFileName(e.Key).Equals("ComicInfo.xml", StringComparison.OrdinalIgnoreCase));
+
+        if (comicInfoEntry == null)
+        {
+            return new BookMetadata(null, Array.Empty<string>(), null);
+        }
+
+        using var entryStream = comicInfoEntry.OpenEntryStream();
+        using var memory = new MemoryStream();
+        entryStream.CopyTo(memory);
+        memory.Position = 0;
+        return ParseComicInfoXml(memory);
+    }
+
+    private static BookMetadata ExtractFromSevenZipStream(Stream stream)
+    {
+        using var archive = SevenZipArchive.OpenArchive(stream, new SharpCompress.Readers.ReaderOptions { LeaveStreamOpen = true });
+        return ExtractComicInfoFromSharpCompressArchive(archive);
+    }
+
+    private static BookMetadata ExtractFromTarStream(Stream stream)
+    {
+        using var archive = TarArchive.OpenArchive(stream, new SharpCompress.Readers.ReaderOptions { LeaveStreamOpen = true });
+        return ExtractComicInfoFromSharpCompressArchive(archive);
+    }
+
+    private static BookMetadata ExtractComicInfoFromSharpCompressArchive(IArchive archive)
+    {
         var comicInfoEntry = archive.Entries.FirstOrDefault(e =>
             !e.IsDirectory &&
             !string.IsNullOrWhiteSpace(e.Key) &&

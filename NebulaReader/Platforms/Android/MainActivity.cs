@@ -15,13 +15,15 @@ namespace NebulaReader;
 [IntentFilter([Intent.ActionView], Categories = [Intent.CategoryDefault, Intent.CategoryBrowsable],
     DataSchemes = ["content", "file"], DataMimeTypes = ["application/pdf", "application/epub+zip", "application/vnd.comicbook+zip",
         "application/vnd.comicbook-rar", "application/vnd.comicbook+rar", "application/x-cbz", "application/x-cbr",
+        "application/x-cb7", "application/x-7z-compressed", "application/vnd.comicbook+7z",
+        "application/x-cbt", "application/x-tar",
         "application/zip", "application/x-zip-compressed", "application/vnd.rar", "application/x-rar", "application/x-rar-compressed"])]
 [IntentFilter([Intent.ActionView], Categories = [Intent.CategoryDefault, Intent.CategoryBrowsable],
     DataSchemes = ["content", "file"], DataHost = "*", DataMimeType = "application/octet-stream",
-    DataPathPatterns = [".*\\.cbz", ".*\\.CBZ", ".*\\.cbr", ".*\\.CBR", ".*\\.pdf", ".*\\.PDF", ".*\\.epub", ".*\\.EPUB"])]
+    DataPathPatterns = [".*\\.cbz", ".*\\.CBZ", ".*\\.cbr", ".*\\.CBR", ".*\\.cb7", ".*\\.CB7", ".*\\.cbt", ".*\\.CBT", ".*\\.pdf", ".*\\.PDF", ".*\\.epub", ".*\\.EPUB"])]
 [IntentFilter([Intent.ActionView], Categories = [Intent.CategoryDefault, Intent.CategoryBrowsable],
     DataScheme = "file", DataHost = "*",
-    DataPathPatterns = [".*\\.cbz", ".*\\.CBZ", ".*\\.cbr", ".*\\.CBR", ".*\\.pdf", ".*\\.PDF", ".*\\.epub", ".*\\.EPUB"])]
+    DataPathPatterns = [".*\\.cbz", ".*\\.CBZ", ".*\\.cbr", ".*\\.CBR", ".*\\.cb7", ".*\\.CB7", ".*\\.cbt", ".*\\.CBT", ".*\\.pdf", ".*\\.PDF", ".*\\.epub", ".*\\.EPUB"])]
 public class MainActivity : MauiAppCompatActivity
 {
     private static int _restoreSettingsAfterScale;

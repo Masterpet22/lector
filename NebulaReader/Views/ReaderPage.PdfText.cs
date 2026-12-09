@@ -30,7 +30,7 @@ public partial class ReaderPage
     private IReadOnlyList<PdfDocumentLink> _pdfLinks = [];
     private TextHighlight? _activeEditHighlight;
     private string _lastHighlightColorKey = HighlightColors.DefaultKey;
-    private readonly Dictionary<string, Button> _pdfColorSwatches = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Border> _pdfColorSwatches = new(StringComparer.Ordinal);
     private Button? _pdfRemoveHighlightButton;
     private DocumentSearchHit? _pdfSearchHit;
     private SKRect _pdfCurrentRect;
@@ -57,7 +57,7 @@ public partial class ReaderPage
     internal bool HasActivePdfHighlightEdit => _activeEditHighlight != null;
     internal bool IsPdfSelectionDragging => _pdfSelectionDragging;
     internal bool IsPdfAuxiliaryPanelOpen =>
-        _pdfSearchPanel?.IsVisible == true || _pdfNotesPanel?.IsVisible == true;
+        _pdfSearchPanel?.IsExpanded == true || _pdfNotesPanel?.IsVisible == true;
 
     private void InitializePdfText(ILibraryDatabase database, PdfOcrService ocr)
     {
@@ -88,7 +88,13 @@ public partial class ReaderPage
                 await ReloadVisiblePdfDrawingsAsync();
             },
             OpenPdfDrawingPageAsync,
-            showDrawingsTab: true);
+            showDrawingsTab: true,
+            deleteBookmark: async bookmark =>
+            {
+                if (ViewModel?.CurrentBook is not { } book) return;
+                await database.SetBookmarkAsync(book.Id, bookmark.PageNumber, false);
+                ViewModel.RemoveBookmarkFromState(bookmark.PageNumber);
+            });
         PdfNotesHost.Add(_pdfNotesPanel);
         _pdfNotesPanel.PropertyChanged += (_, args) =>
         {
@@ -134,22 +140,36 @@ public partial class ReaderPage
         foreach (var option in HighlightColors.Palette)
         {
             var colorOption = option;
-            var swatch = new Button
+            var swatchVisual = new Border
             {
-                WidthRequest = 30,
-                HeightRequest = 30,
-                MinimumWidthRequest = 30,
-                MinimumHeightRequest = 30,
-                CornerRadius = 15,
-                Padding = 0,
+                WidthRequest = 28,
+                HeightRequest = 28,
+                HorizontalOptions = LayoutOptions.Center,
+                VerticalOptions = LayoutOptions.Center,
                 BackgroundColor = Color.FromArgb(colorOption.SwatchHex),
-                BorderColor = Color.FromArgb("#3A2F5E"),
-                BorderWidth = 1.5
+                Stroke = NebulaTheme.ControlBorder,
+                StrokeThickness = 1.5,
+                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
+                InputTransparent = true
             };
-            SemanticProperties.SetDescription(swatch, $"Resaltar en {colorOption.Label}");
-            swatch.Clicked += async (_, _) => await ApplyPdfHighlightColorAsync(colorOption.Key);
-            _pdfColorSwatches[colorOption.Key] = swatch;
-            PdfHighlightPaletteRow.Children.Add(swatch);
+            var hitButton = new Button
+            {
+                WidthRequest = 44,
+                HeightRequest = 44,
+                MinimumWidthRequest = 44,
+                MinimumHeightRequest = 44,
+                Padding = 0,
+                BackgroundColor = Colors.Transparent,
+                BorderWidth = 0
+            };
+            SemanticProperties.SetDescription(hitButton, $"Resaltar en {colorOption.Label}");
+            ToolTipProperties.SetText(hitButton, $"Resaltar en {colorOption.Label}");
+            hitButton.Clicked += async (_, _) => await ApplyPdfHighlightColorAsync(colorOption.Key);
+            var swatchHost = new Grid { WidthRequest = 44, HeightRequest = 44 };
+            swatchHost.Add(swatchVisual);
+            swatchHost.Add(hitButton);
+            _pdfColorSwatches[colorOption.Key] = swatchVisual;
+            PdfHighlightPaletteRow.Children.Add(swatchHost);
         }
 
         _pdfRemoveHighlightButton = new Button
@@ -858,8 +878,8 @@ public partial class ReaderPage
         foreach (var (key, swatch) in _pdfColorSwatches)
         {
             var selected = string.Equals(key, normalized, StringComparison.Ordinal);
-            swatch.BorderColor = selected ? Colors.White : Color.FromArgb("#3A2F5E");
-            swatch.BorderWidth = selected ? 2.5 : 1.5;
+            swatch.Stroke = selected ? Colors.White : NebulaTheme.ControlBorder;
+            swatch.StrokeThickness = selected ? 2.5 : 1.5;
         }
         if (_pdfRemoveHighlightButton != null)
             _pdfRemoveHighlightButton.IsVisible = showRemove;

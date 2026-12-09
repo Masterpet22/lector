@@ -66,10 +66,21 @@ public sealed class CoverThumbnailService : ICoverThumbnailService
         ArgumentException.ThrowIfNullOrWhiteSpace(filePathOrUri);
         ct.ThrowIfCancellationRequested();
 
+        using var source = await _bookSourceFactory.CreateAsync(filePathOrUri, ct).ConfigureAwait(false);
+        return await GenerateCoverFromSourceAsync(bookId, source, ct).ConfigureAwait(false);
+    }
+
+    public async Task<(string? ThumbnailPath, int PageCount)> GenerateCoverFromSourceAsync(
+        string bookId,
+        IBookSource source,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bookId);
+        ArgumentNullException.ThrowIfNull(source);
+        ct.ThrowIfCancellationRequested();
+
         Directory.CreateDirectory(_coversCacheDir);
         var destinationPath = GetThumbnailPath(bookId);
-
-        using var source = await _bookSourceFactory.CreateAsync(filePathOrUri, ct).ConfigureAwait(false);
         var pageCount = source.PageCount;
 
         if (File.Exists(destinationPath) && new FileInfo(destinationPath).Length > 0)

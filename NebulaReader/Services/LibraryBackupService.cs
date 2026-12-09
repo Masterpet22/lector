@@ -31,6 +31,24 @@ public sealed class LibraryBackupService : ILibraryBackupService
     {
         ArgumentNullException.ThrowIfNull(output);
         var books = await _database.GetBooksAsync(ct).ConfigureAwait(false);
+        var bookmarksByBook = (await _database.GetAllBookBookmarksAsync(ct).ConfigureAwait(false))
+            .GroupBy(b => b.BookId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(b => b.PageNumber).Order().ToList(), StringComparer.Ordinal);
+        var epubBookmarksByBook = (await _database.GetAllEpubBookmarksAsync(ct).ConfigureAwait(false))
+            .GroupBy(b => b.BookId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        var commentsByBook = (await _database.GetAllFragmentCommentsAsync(ct).ConfigureAwait(false))
+            .GroupBy(c => c.BookId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        var highlightsByBook = (await _database.GetAllTextHighlightsAsync(ct).ConfigureAwait(false))
+            .GroupBy(h => h.BookId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        var drawingsByBook = (await _database.GetAllPdfDrawingsAsync(ct).ConfigureAwait(false))
+            .GroupBy(d => d.BookId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.OrderBy(d => d.PageNumber).ToList(), StringComparer.Ordinal);
+        var prefsByBook = (await _database.GetAllReaderPreferencesAsync(ct).ConfigureAwait(false))
+            .ToDictionary(p => p.BookId, StringComparer.Ordinal);
+
         var backup = new LibraryBackup
         {
             GlobalPreferences = _settings == null && _onlineTagSettings == null ? null : new BackupGlobalPreferences
@@ -42,6 +60,9 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 VolumeButtonNavigationEnabled = _settings?.VolumeButtonNavigationEnabled,
                 DefaultTextFontFamily = _settings?.DefaultTextFontFamily,
                 DefaultTextFontPercent = _settings?.DefaultTextFontPercent,
+                DefaultTextTheme = _settings?.DefaultTextTheme,
+                DefaultTextLineSpacing = _settings?.DefaultTextLineSpacing,
+                DefaultTextHorizontalMargins = _settings?.DefaultTextHorizontalMargins,
                 OnlineTagLanguage = _onlineTagSettings?.Language
             }
         };
@@ -61,17 +82,19 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 EpubScrollFraction = book.EpubScrollFraction,
                 PdfTextOffset = book.PdfTextOffset,
                 PdfScrollFraction = book.PdfScrollFraction,
-                EpubBookmarks = book.Format == BookFormat.Epub
-                    ? (await _database.GetEpubBookmarksAsync(book.Id, ct).ConfigureAwait(false)).ToList() : [],
-                FragmentComments = (await _database.GetFragmentCommentsAsync(book.Id, ct).ConfigureAwait(false)).ToList(),
-                TextHighlights = (await _database.GetTextHighlightsAsync(book.Id, ct).ConfigureAwait(false)).ToList(),
-                PdfDrawings = book.Format == BookFormat.Pdf
-                    ? (await _database.GetPdfDrawingsAsync(book.Id, ct).ConfigureAwait(false)).ToList() : [],
+                EpubBookmarks = book.Format == BookFormat.Epub && epubBookmarksByBook.TryGetValue(book.Id, out var epubMarks)
+                    ? epubMarks : [],
+                FragmentComments = commentsByBook.TryGetValue(book.Id, out var comments) ? comments : [],
+                TextHighlights = highlightsByBook.TryGetValue(book.Id, out var highlights) ? highlights : [],
+                PdfDrawings = book.Format == BookFormat.Pdf && drawingsByBook.TryGetValue(book.Id, out var drawings)
+                    ? drawings : [],
                 Status = book.Status,
                 AddedAtUtc = book.AddedAtUtc,
                 LastReadAtUtc = book.LastReadAtUtc,
                 SeriesName = book.SeriesName,
                 Tags = book.Tags,
+                IsFavorite = book.IsFavorite,
+                Shelf = book.Shelf,
                 Author = book.Author,
                 PublicationDate = book.PublicationDate,
                 Publisher = book.Publisher,
@@ -82,9 +105,14 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 SeriesEditedManually = book.SeriesEditedManually,
                 TagsEditedManually = book.TagsEditedManually,
                 ContentFingerprint = book.ContentFingerprint,
-                BookmarkedPages = (await _database.GetBookmarkedPagesAsync(book.Id, ct).ConfigureAwait(false)).ToList(),
-                Preferences = await _database.GetReaderPreferencesAsync(book.Id, ct).ConfigureAwait(false)
+                BookmarkedPages = bookmarksByBook.TryGetValue(book.Id, out var pageMarks) ? pageMarks : [],
+                Preferences = prefsByBook.TryGetValue(book.Id, out var prefs) ? prefs : null
             });
+        }
+        var sessions = await _database.GetReadingSessionsAsync(null, ct).ConfigureAwait(false);
+        if (sessions.Count > 0)
+        {
+            backup.ReadingSessions = sessions.ToList();
         }
         await JsonSerializer.SerializeAsync(output, backup, JsonOptions, ct).ConfigureAwait(false);
         return backup.Books.Count;
@@ -119,6 +147,9 @@ public sealed class LibraryBackupService : ILibraryBackupService
             }
             if (preferences.DefaultTextFontFamily is { } family) _settings.DefaultTextFontFamily = family;
             if (preferences.DefaultTextFontPercent is { } size) _settings.DefaultTextFontPercent = size;
+            if (preferences.DefaultTextTheme is { } textTheme) _settings.DefaultTextTheme = textTheme;
+            if (preferences.DefaultTextLineSpacing is { } lineSpacing) _settings.DefaultTextLineSpacing = lineSpacing;
+            if (preferences.DefaultTextHorizontalMargins is { } margins) _settings.DefaultTextHorizontalMargins = margins;
         }
         if (backup.GlobalPreferences?.OnlineTagLanguage is { } language && _onlineTagSettings != null)
             _onlineTagSettings.Language = language;
@@ -134,7 +165,10 @@ public sealed class LibraryBackupService : ILibraryBackupService
             (!Enum.IsDefined(global.LayoutMode) || !Enum.IsDefined(global.PageFitMode) ||
              !Enum.IsDefined(global.VisualFilter) ||
              (global.DefaultTextFontFamily is { } family && !Enum.IsDefined(family)) ||
-             (global.DefaultTextFontPercent is { } size && size is < 70 or > 200)))
+             (global.DefaultTextFontPercent is { } size && size is < 70 or > 200) ||
+             (global.DefaultTextTheme is { } textTheme && !Enum.IsDefined(textTheme)) ||
+             (global.DefaultTextLineSpacing is { } lineSpacing && !Enum.IsDefined(lineSpacing)) ||
+             (global.DefaultTextHorizontalMargins is { } margins && !Enum.IsDefined(margins))))
             throw new InvalidDataException("El respaldo contiene ajustes generales inválidos.");
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -146,7 +180,7 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 !ids.Add(book.Id) || string.IsNullOrWhiteSpace(book.Title) ||
                 (book.FileName != null && (book.FileName.Length > 255 ||
                     book.FileName.IndexOfAny(['/', '\\', '\0']) >= 0 || string.IsNullOrWhiteSpace(book.FileName))) ||
-                book.Format is not (BookFormat.Cbz or BookFormat.Cbr or BookFormat.Pdf or BookFormat.Epub) ||
+                book.Format is not (BookFormat.Cbz or BookFormat.Cbr or BookFormat.Cb7 or BookFormat.Cbt or BookFormat.Pdf or BookFormat.Epub) ||
                 !Enum.IsDefined(book.Status) || book.CurrentPage < 1 || book.TotalPages < 0 ||
                 (book.TotalPages > 0 && book.CurrentPage > book.TotalPages) || book.BookmarkedPages == null ||
                 book.EpubTextOffset < 0 || !double.IsFinite(book.EpubScrollFraction) ||
@@ -228,7 +262,9 @@ public sealed class LibraryBackupService : ILibraryBackupService
             if (book.Preferences is { } preferences &&
                 (preferences.BookId != book.Id || !Enum.IsDefined(preferences.LayoutMode) ||
                  !Enum.IsDefined(preferences.PageFitMode) || !Enum.IsDefined(preferences.VisualFilter) ||
-                 !Enum.IsDefined(preferences.TextFontFamily) || preferences.TextFontPercent is < 70 or > 200))
+                 !Enum.IsDefined(preferences.TextFontFamily) || preferences.TextFontPercent is < 70 or > 200 ||
+                 !Enum.IsDefined(preferences.TextTheme) || !Enum.IsDefined(preferences.TextLineSpacing) ||
+                 !Enum.IsDefined(preferences.TextHorizontalMargins)))
                 throw new InvalidDataException($"Preferencias inválidas en '{book.Title}'.");
         }
     }

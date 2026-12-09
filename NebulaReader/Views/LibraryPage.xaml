@@ -40,54 +40,12 @@
                 <BoxView HeightRequest="1" Margin="0,10" />
                 <VerticalStackLayout IsVisible="{Binding IsLibrarySelected}" Spacing="10">
                     <Label Text="FILTRAR BIBLIOTECA" Style="{StaticResource EyebrowLabel}" />
-                    <Label Text="Formato" Style="{StaticResource FilterCaption}" />
-                    <Border BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
-                            StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
-                        <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
-                            <Label Text="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedFormatLabel, x:DataType=views:LibraryPage}"
-                                   TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
-                            <Image Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
-                                   Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
-                            <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
-                                    SemanticProperties.Description="Filtrar por formato" Clicked="OnFormatFilterClicked" />
-                        </Grid>
-                    </Border>
-                    <Label Text="Estado" Style="{StaticResource FilterCaption}" />
-                    <Border BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
-                            StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
-                        <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
-                            <Label Text="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedStatusLabel, x:DataType=views:LibraryPage}"
-                                   TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
-                            <Image Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
-                                   Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
-                            <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
-                                    SemanticProperties.Description="Filtrar por estado de lectura" Clicked="OnStatusFilterClicked" />
-                        </Grid>
-                    </Border>
-                    <Label Text="Etiqueta" Style="{StaticResource FilterCaption}" />
-                    <Border BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
-                            StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
-                        <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
-                            <Label Text="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedTagFilterLabel, x:DataType=views:LibraryPage}"
-                                   TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
-                            <Image Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
-                                   Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
-                            <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
-                                    SemanticProperties.Description="Filtrar por etiqueta" Clicked="OnTagFilterClicked" />
-                        </Grid>
-                    </Border>
-                    <Label Text="Organizar por" Style="{StaticResource FilterCaption}" />
-                    <Border BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
-                            StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
-                        <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
-                            <Label Text="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedGroupingLabel, x:DataType=views:LibraryPage}"
-                                   TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
-                            <Image Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
-                                   Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
-                            <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
-                                    SemanticProperties.Description="Organizar biblioteca" Clicked="OnGroupingClicked" />
-                        </Grid>
-                    </Border>
+                    <views:LibraryFilterBar FormatClicked="OnFormatFilterClicked"
+                                            StatusClicked="OnStatusFilterClicked"
+                                            TagClicked="OnTagFilterClicked"
+                                            ShelfClicked="OnShelfFilterClicked"
+                                            GroupingClicked="OnGroupingClicked"
+                                            SortClicked="OnSortClicked" />
                     <Button Text="Limpiar filtros" ImageSource="nebula_filter_clear.png" ContentLayout="Left,8"
                             Command="{Binding ClearFiltersCommand}"
                             IsVisible="{Binding HasActiveFilters}" />
@@ -128,9 +86,13 @@
                                     <Border WidthRequest="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.RecentCardWidth, x:DataType=views:LibraryPage}"
                                             Padding="10" HorizontalOptions="Start" VerticalOptions="Start"
                                             Style="{StaticResource SectionPanel}">
-                                        <Grid ColumnDefinitions="64,*" ColumnSpacing="10">
+                                        <Border.GestureRecognizers>
+                                            <TapGestureRecognizer Command="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.OpenBookCommand, x:DataType=views:LibraryPage}"
+                                                                  CommandParameter="{Binding Book}" />
+                                        </Border.GestureRecognizers>
+                                        <Grid ColumnDefinitions="64,*,Auto" ColumnSpacing="10">
                                             <Border BackgroundColor="{StaticResource Surface2}" StrokeThickness="0"
-                                                    StrokeShape="RoundRectangle 10">
+                                                    StrokeShape="RoundRectangle 10" HeightRequest="88">
                                                 <Image Source="{Binding Cover1}" Aspect="AspectFit" />
                                             </Border>
                                             <VerticalStackLayout Grid.Column="1" Spacing="5" VerticalOptions="Center">
@@ -139,15 +101,15 @@
                                                 <Label Text="{Binding SubtitleText}" FontSize="11"
                                                        TextColor="{StaticResource TextSecondary}" />
                                                 <ProgressBar Progress="{Binding Progress}" IsVisible="{Binding HasKnownPageCount}"
+                                                             HeightRequest="4"
                                                              ProgressColor="{StaticResource NeonPurpleBright}" />
-                                                <Button Text="Continuar" ImageSource="nebula_read.png"
-                                                        ContentLayout="Left,8" Padding="8,3" MinimumHeightRequest="48"
-                                                        Command="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.OpenBookCommand, x:DataType=views:LibraryPage}"
-                                                        CommandParameter="{Binding Book}" />
-                                                <Button Text="Acciones" ImageSource="nebula_more.png"
-                                                        ContentLayout="Left,8" Padding="8,3" MinimumHeightRequest="48"
-                                                        Clicked="OnBookActionsClicked" />
                                             </VerticalStackLayout>
+                                            <Button Grid.Column="2" ImageSource="nebula_more.png"
+                                                    Style="{StaticResource NebulaIconButton}"
+                                                    VerticalOptions="Center"
+                                                    ToolTipProperties.Text="Acciones del documento"
+                                                    SemanticProperties.Description="Acciones del documento"
+                                                    Clicked="OnBookActionsClicked" />
                                         </Grid>
                                     </Border>
                                 </DataTemplate>
@@ -161,9 +123,101 @@
                     <Label Text="Aún no tienes lecturas en curso. Abre un libro desde Biblioteca."
                            IsVisible="{Binding HasNoContinueReading}"
                            TextColor="{StaticResource TextSecondary}" />
-                    <Button Text="Ver biblioteca" ImageSource="nebula_library_arrow.png" ContentLayout="Left,8"
-                            Command="{Binding ShowLibraryCommand}"
-                            HorizontalOptions="Start" />
+
+                    <!-- Accesos rápidos en Inicio: Ver biblioteca y Favoritos -->
+                    <HorizontalStackLayout Spacing="10">
+                        <Button Text="Ver biblioteca" ImageSource="nebula_library_arrow.png" ContentLayout="Left,8"
+                                Command="{Binding ShowLibraryCommand}"
+                                HorizontalOptions="Start" />
+                        <Button Text="{Binding FavoritesHomeButtonLabel}"
+                                Command="{Binding OpenFavoritesInLibraryCommand}"
+                                BackgroundColor="{StaticResource ControlSurface}"
+                                BorderColor="{StaticResource SelectedBorder}" BorderWidth="1"
+                                TextColor="{StaticResource NeonPurpleBright}"
+                                ToolTipProperties.Text="Ver tus documentos marcados como favoritos"
+                                SemanticProperties.Description="Abrir documentos favoritos"
+                                HorizontalOptions="Start" />
+                    </HorizontalStackLayout>
+
+                    <!-- Tarjeta compacta de estadísticas locales de lectura -->
+                    <Border Style="{StaticResource SectionPanel}" Padding="14,12" IsVisible="{Binding HasReadingStats}">
+                        <VerticalStackLayout Spacing="8">
+                            <Label Text="ESTADÍSTICAS DE LECTURA" Style="{StaticResource EyebrowLabel}" />
+                            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="10">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="{Binding StatsStreakText}" FontSize="17" FontAttributes="Bold"
+                                           TextColor="{StaticResource NeonPurpleBright}" />
+                                    <Label Text="Racha diaria" FontSize="11" TextColor="{StaticResource TextSecondary}" />
+                                </VerticalStackLayout>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2">
+                                    <Label Text="{Binding StatsTodayText}" FontSize="17" FontAttributes="Bold"
+                                           TextColor="{StaticResource TextPrimary}" />
+                                    <Label Text="Hoy" FontSize="11" TextColor="{StaticResource TextSecondary}" />
+                                </VerticalStackLayout>
+                                <VerticalStackLayout Grid.Column="2" Spacing="2">
+                                    <Label Text="{Binding StatsWeekText}" FontSize="17" FontAttributes="Bold"
+                                           TextColor="{StaticResource TextPrimary}" />
+                                    <Label Text="Últimos 7 días" FontSize="11" TextColor="{StaticResource TextSecondary}" />
+                                </VerticalStackLayout>
+                            </Grid>
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <!-- Sección: Añadidos recientemente -->
+                    <VerticalStackLayout Spacing="8" IsVisible="{Binding HasRecentlyAdded}">
+                        <Label Text="AÑADIDOS RECIENTEMENTE" Style="{StaticResource EyebrowLabel}" />
+                        <VerticalStackLayout Spacing="10"
+                                             BindableLayout.ItemsSource="{Binding RecentlyAddedRows}">
+                            <VerticalStackLayout.Padding>
+                                <Thickness Left="{x:Static services:ResponsiveLayout.RecentCardLeftInset}"
+                                           Right="{x:Static services:ResponsiveLayout.RecentCardRightInset}" />
+                            </VerticalStackLayout.Padding>
+                            <BindableLayout.ItemTemplate>
+                                <DataTemplate x:DataType="models:LibraryDisplayRow">
+                                    <HorizontalStackLayout Spacing="10" HorizontalOptions="Start"
+                                                           BindableLayout.ItemsSource="{Binding Items}">
+                                        <BindableLayout.ItemTemplate>
+                                            <DataTemplate x:DataType="models:LibraryDisplayItem">
+                                                <Border WidthRequest="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.RecentCardWidth, x:DataType=views:LibraryPage}"
+                                                        Padding="10" HorizontalOptions="Start" VerticalOptions="Start"
+                                                        Style="{StaticResource SectionPanel}">
+                                                    <Border.GestureRecognizers>
+                                                        <TapGestureRecognizer Command="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.OpenBookCommand, x:DataType=views:LibraryPage}"
+                                                                              CommandParameter="{Binding Book}" />
+                                                    </Border.GestureRecognizers>
+                                                    <Grid ColumnDefinitions="56,*,Auto" ColumnSpacing="10">
+                                                        <Border BackgroundColor="{StaticResource Surface2}" StrokeThickness="0"
+                                                                StrokeShape="RoundRectangle 10" HeightRequest="78">
+                                                            <Image Source="{Binding Cover1}" Aspect="AspectFit" />
+                                                        </Border>
+                                                        <VerticalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Center">
+                                                            <HorizontalStackLayout Spacing="6">
+                                                                <Label Text="★" IsVisible="{Binding IsFavorite}"
+                                                                       TextColor="{StaticResource NeonPurpleBright}" FontSize="13" />
+                                                                <Label Text="{Binding Title}" MaxLines="2" LineBreakMode="TailTruncation"
+                                                                       FontAttributes="Bold" TextColor="{StaticResource TextPrimary}" />
+                                                            </HorizontalStackLayout>
+                                                            <Label Text="{Binding BadgeText}" FontSize="11"
+                                                                   TextColor="{StaticResource NeonPurpleBright}" />
+                                                            <Label Text="{Binding ShelfText}" IsVisible="{Binding HasShelf}"
+                                                                   FontSize="11" MaxLines="1" LineBreakMode="TailTruncation"
+                                                                   TextColor="{StaticResource TextSecondary}" />
+                                                        </VerticalStackLayout>
+                                                        <Button Grid.Column="2" ImageSource="nebula_more.png"
+                                                                Style="{StaticResource NebulaIconButton}"
+                                                                VerticalOptions="Center"
+                                                                ToolTipProperties.Text="Acciones del documento"
+                                                                SemanticProperties.Description="Acciones del documento"
+                                                                Clicked="OnBookActionsClicked" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </BindableLayout.ItemTemplate>
+                                    </HorizontalStackLayout>
+                                </DataTemplate>
+                            </BindableLayout.ItemTemplate>
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
                 </VerticalStackLayout>
             </ScrollView>
 
@@ -181,125 +235,25 @@
                             ImageSource="nebula_filter.png" Style="{StaticResource NebulaIconButton}"
                             SemanticProperties.Description="Filtrar biblioteca"
                             Command="{Binding ToggleFilterPanelCommand}" />
-                <Grid x:Name="InlineFilters" Grid.Row="1" Grid.ColumnSpan="2"
-                      ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="8">
-                    <VerticalStackLayout Spacing="4">
-                        <Label Text="Formato" Style="{StaticResource FilterCaption}" />
-                        <Border BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
-                                StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
-                            <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
-                                <Label Text="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedFormatLabel, x:DataType=views:LibraryPage}"
-                                       TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
-                                <Image Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
-                                       Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
-                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
-                                        SemanticProperties.Description="Filtrar por formato" Clicked="OnFormatFilterClicked" />
-                            </Grid>
-                        </Border>
-                    </VerticalStackLayout>
-                    <VerticalStackLayout Grid.Column="1" Spacing="4">
-                        <Label Text="Estado" Style="{StaticResource FilterCaption}" />
-                        <Border BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
-                                StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
-                            <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
-                                <Label Text="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedStatusLabel, x:DataType=views:LibraryPage}"
-                                       TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
-                                <Image Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
-                                       Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
-                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
-                                        SemanticProperties.Description="Filtrar por estado de lectura" Clicked="OnStatusFilterClicked" />
-                            </Grid>
-                        </Border>
-                    </VerticalStackLayout>
-                    <VerticalStackLayout Grid.Row="1" Spacing="4">
-                        <Label Text="Etiqueta" Style="{StaticResource FilterCaption}" />
-                        <Border BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
-                                StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
-                            <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
-                                <Label Text="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedTagFilterLabel, x:DataType=views:LibraryPage}"
-                                       TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
-                                <Image Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
-                                       Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
-                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
-                                        SemanticProperties.Description="Filtrar por etiqueta" Clicked="OnTagFilterClicked" />
-                            </Grid>
-                        </Border>
-                    </VerticalStackLayout>
-                    <VerticalStackLayout Grid.Row="1" Grid.Column="1" Spacing="4">
-                        <Label Text="Organizar por" Style="{StaticResource FilterCaption}" />
-                        <Border BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
-                                StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
-                            <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
-                                <Label Text="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedGroupingLabel, x:DataType=views:LibraryPage}"
-                                       TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
-                                <Image Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
-                                       Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
-                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
-                                        SemanticProperties.Description="Organizar biblioteca" Clicked="OnGroupingClicked" />
-                            </Grid>
-                        </Border>
-                    </VerticalStackLayout>
-                </Grid>
+                <views:LibraryFilterBar x:Name="InlineFilters" Grid.Row="1" Grid.ColumnSpan="2"
+                                        UseTwoColumns="True"
+                                        FormatClicked="OnFormatFilterClicked"
+                                        StatusClicked="OnStatusFilterClicked"
+                                        TagClicked="OnTagFilterClicked"
+                                        ShelfClicked="OnShelfFilterClicked"
+                                        GroupingClicked="OnGroupingClicked"
+                                        SortClicked="OnSortClicked" />
                 </Grid>
                 <ScrollView x:Name="CompactFilterPanel" IsVisible="{Binding ShowCompactFilterPanel}">
-                <VerticalStackLayout Spacing="8" Padding="0,0,14,0">
-                    <VerticalStackLayout Spacing="4">
-                        <Label Text="Formato" Style="{StaticResource FilterCaption}" />
-                        <Border BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
-                                StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="48">
-                            <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
-                                <Label Text="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedFormatLabel, x:DataType=views:LibraryPage}"
-                                       TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
-                                <Image Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="18" HeightRequest="18"
-                                       Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
-                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="48"
-                                        SemanticProperties.Description="Filtrar por formato" Clicked="OnFormatFilterClicked" />
-                            </Grid>
-                        </Border>
-                    </VerticalStackLayout>
-                    <VerticalStackLayout Spacing="4">
-                        <Label Text="Estado" Style="{StaticResource FilterCaption}" />
-                        <Border BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
-                                StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="48">
-                            <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
-                                <Label Text="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedStatusLabel, x:DataType=views:LibraryPage}"
-                                       TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
-                                <Image Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="18" HeightRequest="18"
-                                       Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
-                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="48"
-                                        SemanticProperties.Description="Filtrar por estado de lectura" Clicked="OnStatusFilterClicked" />
-                            </Grid>
-                        </Border>
-                    </VerticalStackLayout>
-                    <VerticalStackLayout Spacing="4">
-                        <Label Text="Etiqueta" Style="{StaticResource FilterCaption}" />
-                        <Border BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
-                                StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="48">
-                            <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
-                                <Label Text="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedTagFilterLabel, x:DataType=views:LibraryPage}"
-                                       TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
-                                <Image Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="18" HeightRequest="18"
-                                       Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
-                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="48"
-                                        SemanticProperties.Description="Filtrar por etiqueta" Clicked="OnTagFilterClicked" />
-                            </Grid>
-                        </Border>
-                    </VerticalStackLayout>
-                    <VerticalStackLayout Spacing="4">
-                        <Label Text="Organizar por" Style="{StaticResource FilterCaption}" />
-                        <Border BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
-                                StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="48">
-                            <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
-                                <Label Text="{Binding Source={x:Reference LibraryRootPage}, Path=ViewModel.SelectedGroupingLabel, x:DataType=views:LibraryPage}"
-                                       TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
-                                <Image Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="18" HeightRequest="18"
-                                       Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
-                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="48"
-                                        SemanticProperties.Description="Organizar biblioteca" Clicked="OnGroupingClicked" />
-                            </Grid>
-                        </Border>
-                    </VerticalStackLayout>
-                </VerticalStackLayout>
+                    <views:LibraryFilterBar Padding="0,0,14,0"
+                                            ItemMinHeight="48"
+                                            ChevronSize="18"
+                                            FormatClicked="OnFormatFilterClicked"
+                                            StatusClicked="OnStatusFilterClicked"
+                                            TagClicked="OnTagFilterClicked"
+                                            ShelfClicked="OnShelfFilterClicked"
+                                            GroupingClicked="OnGroupingClicked"
+                                            SortClicked="OnSortClicked" />
                 </ScrollView>
                 <Button x:Name="ClearFiltersButton" ImageSource="nebula_filter_clear.png"
                         Style="{StaticResource NebulaIconButton}"
@@ -334,13 +288,37 @@
                             <TapGestureRecognizer Tapped="OnLibraryItemTapped" />
                         </Border.GestureRecognizers>
                         <VerticalStackLayout Spacing="4">
-                            <Grid HeightRequest="72">
-                                <Image Source="{Binding Cover1}" Aspect="AspectFit" />
-                                <Button Text="{Binding SelectionMark}" IsVisible="{Binding ShowSelectionIndicator}"
-                                        Clicked="OnSelectionIndicatorClicked" HorizontalOptions="End" VerticalOptions="Start"
-                                        WidthRequest="28" HeightRequest="28" MinimumWidthRequest="28" MinimumHeightRequest="28"
-                                        Padding="0" CornerRadius="14" FontSize="15"
-                                        BackgroundColor="{StaticResource NeonPurpleDeep}" />
+                            <Grid HeightRequest="76">
+                                <Border BackgroundColor="{StaticResource BgCanvas}" StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 10">
+                                    <Grid>
+                                        <Image Source="{Binding Cover1}" Aspect="AspectFit" />
+                                        <ProgressBar Progress="{Binding Progress}" IsVisible="{Binding ShowCoverProgressBar}"
+                                                     VerticalOptions="End" HeightRequest="3"
+                                                     ProgressColor="{StaticResource NeonPurpleBright}"
+                                                     BackgroundColor="#6608070E" InputTransparent="True" />
+                                        <Border IsVisible="{Binding IsCompleted}" HorizontalOptions="Start" VerticalOptions="End"
+                                                Margin="3" Padding="5,1" StrokeThickness="1"
+                                                BackgroundColor="#CC272142" Stroke="{StaticResource NeonPurpleBright}"
+                                                StrokeShape="RoundRectangle 6" InputTransparent="True">
+                                            <Label Text="Leído" FontSize="9" FontAttributes="Bold"
+                                                   TextColor="{StaticResource TextPrimary}" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                                <Grid IsVisible="{Binding ShowSelectionIndicator}" HorizontalOptions="End" VerticalOptions="Start"
+                                      WidthRequest="44" HeightRequest="44">
+                                    <Border WidthRequest="26" HeightRequest="26" HorizontalOptions="Center" VerticalOptions="Center"
+                                            BackgroundColor="{StaticResource NeonPurpleDeep}" Stroke="{StaticResource NeonPurpleBright}"
+                                            StrokeThickness="1" StrokeShape="RoundRectangle 13" InputTransparent="True">
+                                        <Label Text="{Binding SelectionMark}" TextColor="{StaticResource White}" FontSize="14"
+                                               FontAttributes="Bold" HorizontalTextAlignment="Center" VerticalTextAlignment="Center" />
+                                    </Border>
+                                    <Button BackgroundColor="Transparent" BorderWidth="0" Padding="0"
+                                            WidthRequest="44" HeightRequest="44" MinimumWidthRequest="44" MinimumHeightRequest="44"
+                                            SemanticProperties.Description="Seleccionar o deseleccionar documento"
+                                            Clicked="OnSelectionIndicatorClicked" />
+                                </Grid>
                             </Grid>
                             <Grid ColumnDefinitions="*,Auto" HeightRequest="48">
                                 <Label Text="{Binding BadgeText}" FontSize="10" TextColor="{StaticResource TextSecondary}"
@@ -374,12 +352,36 @@
                         </Border.GestureRecognizers>
                         <Grid ColumnDefinitions="68,*,Auto" ColumnSpacing="12">
                             <Grid WidthRequest="68" HeightRequest="80">
-                                <Image Source="{Binding Cover1}" WidthRequest="64" HeightRequest="80" Aspect="AspectFit" />
-                                <Button Text="{Binding SelectionMark}" IsVisible="{Binding ShowSelectionIndicator}"
-                                        Clicked="OnSelectionIndicatorClicked" HorizontalOptions="End" VerticalOptions="Start"
-                                        WidthRequest="28" HeightRequest="28" MinimumWidthRequest="28" MinimumHeightRequest="28"
-                                        Padding="0" CornerRadius="14" FontSize="15"
-                                        BackgroundColor="{StaticResource NeonPurpleDeep}" />
+                                <Border BackgroundColor="{StaticResource BgCanvas}" StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 8">
+                                    <Grid>
+                                        <Image Source="{Binding Cover1}" WidthRequest="64" HeightRequest="80" Aspect="AspectFit" />
+                                        <ProgressBar Progress="{Binding Progress}" IsVisible="{Binding ShowCoverProgressBar}"
+                                                     VerticalOptions="End" HeightRequest="3"
+                                                     ProgressColor="{StaticResource NeonPurpleBright}"
+                                                     BackgroundColor="#6608070E" InputTransparent="True" />
+                                        <Border IsVisible="{Binding IsCompleted}" HorizontalOptions="Start" VerticalOptions="End"
+                                                Margin="3" Padding="5,1" StrokeThickness="1"
+                                                BackgroundColor="#CC272142" Stroke="{StaticResource NeonPurpleBright}"
+                                                StrokeShape="RoundRectangle 6" InputTransparent="True">
+                                            <Label Text="Leído" FontSize="9" FontAttributes="Bold"
+                                                   TextColor="{StaticResource TextPrimary}" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                                <Grid IsVisible="{Binding ShowSelectionIndicator}" HorizontalOptions="End" VerticalOptions="Start"
+                                      WidthRequest="44" HeightRequest="44">
+                                    <Border WidthRequest="26" HeightRequest="26" HorizontalOptions="Center" VerticalOptions="Center"
+                                            BackgroundColor="{StaticResource NeonPurpleDeep}" Stroke="{StaticResource NeonPurpleBright}"
+                                            StrokeThickness="1" StrokeShape="RoundRectangle 13" InputTransparent="True">
+                                        <Label Text="{Binding SelectionMark}" TextColor="{StaticResource White}" FontSize="14"
+                                               FontAttributes="Bold" HorizontalTextAlignment="Center" VerticalTextAlignment="Center" />
+                                    </Border>
+                                    <Button BackgroundColor="Transparent" BorderWidth="0" Padding="0"
+                                            WidthRequest="44" HeightRequest="44" MinimumWidthRequest="44" MinimumHeightRequest="44"
+                                            SemanticProperties.Description="Seleccionar o deseleccionar documento"
+                                            Clicked="OnSelectionIndicatorClicked" />
+                                </Grid>
                             </Grid>
                             <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
                                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
@@ -477,11 +479,32 @@
                                         </Grid>
                                     </Grid>
 
-                                    <Button Text="{Binding SelectionMark}" IsVisible="{Binding ShowSelectionIndicator}"
-                                            Clicked="OnSelectionIndicatorClicked" HorizontalOptions="End" VerticalOptions="Start"
-                                            WidthRequest="30" HeightRequest="30" MinimumWidthRequest="30" MinimumHeightRequest="30"
-                                            Padding="0" CornerRadius="15" FontSize="16"
-                                            BackgroundColor="{StaticResource NeonPurpleDeep}" />
+                                    <ProgressBar Progress="{Binding Progress}" IsVisible="{Binding ShowCoverProgressBar}"
+                                                 VerticalOptions="End" HeightRequest="3"
+                                                 ProgressColor="{StaticResource NeonPurpleBright}"
+                                                 BackgroundColor="#6608070E" InputTransparent="True" />
+
+                                    <Border IsVisible="{Binding IsCompleted}" HorizontalOptions="Start" VerticalOptions="End"
+                                            Margin="6" Padding="7,2" StrokeThickness="1"
+                                            BackgroundColor="#CC272142" Stroke="{StaticResource NeonPurpleBright}"
+                                            StrokeShape="RoundRectangle 8" InputTransparent="True">
+                                        <Label Text="Leído" FontSize="10" FontFamily="OpenSansSemibold" FontAttributes="Bold"
+                                               TextColor="{StaticResource TextPrimary}" />
+                                    </Border>
+
+                                    <Grid IsVisible="{Binding ShowSelectionIndicator}" HorizontalOptions="End" VerticalOptions="Start"
+                                          WidthRequest="44" HeightRequest="44">
+                                        <Border WidthRequest="28" HeightRequest="28" HorizontalOptions="Center" VerticalOptions="Center"
+                                                BackgroundColor="{StaticResource NeonPurpleDeep}" Stroke="{StaticResource NeonPurpleBright}"
+                                                StrokeThickness="1" StrokeShape="RoundRectangle 14" InputTransparent="True">
+                                            <Label Text="{Binding SelectionMark}" TextColor="{StaticResource White}" FontSize="15"
+                                                   FontAttributes="Bold" HorizontalTextAlignment="Center" VerticalTextAlignment="Center" />
+                                        </Border>
+                                        <Button BackgroundColor="Transparent" BorderWidth="0" Padding="0"
+                                                WidthRequest="44" HeightRequest="44" MinimumWidthRequest="44" MinimumHeightRequest="44"
+                                                SemanticProperties.Description="Seleccionar o deseleccionar documento"
+                                                Clicked="OnSelectionIndicatorClicked" />
+                                    </Grid>
 
                                 </Grid>
                             </Border>
@@ -720,6 +743,20 @@
                             <Label Text="{Binding EmptyMessage}"
                                    TextColor="{StaticResource TextSecondary}"
                                    HorizontalTextAlignment="Center" />
+                            <Button Text="Añadir documentos" ImageSource="nebula_add.png" ContentLayout="Left,8"
+                                    Style="{StaticResource PrimaryNeonButton}"
+                                    Margin="0,8,0,0" HorizontalOptions="Center"
+                                    IsVisible="{Binding HasNoActiveFilters}"
+                                    ToolTipProperties.Text="Abrir un archivo o escanear una carpeta"
+                                    SemanticProperties.Description="Añadir documentos a la biblioteca"
+                                    Clicked="OnAddClicked" />
+                            <Button Text="Limpiar filtros" ImageSource="nebula_filter_clear.png" ContentLayout="Left,8"
+                                    Style="{StaticResource PrimaryNeonButton}"
+                                    Margin="0,8,0,0" HorizontalOptions="Center"
+                                    IsVisible="{Binding HasActiveFilters}"
+                                    ToolTipProperties.Text="Restablecer búsqueda y filtros activos"
+                                    SemanticProperties.Description="Limpiar filtros de la biblioteca"
+                                    Command="{Binding ClearFiltersCommand}" />
                         </VerticalStackLayout>
                     </Border>
 
@@ -807,127 +844,6 @@
                 <Label x:Name="StartupLoadingStatus" Text="Cargando biblioteca..."
                        TextColor="{StaticResource TextSecondary}" HorizontalTextAlignment="Center" />
             </VerticalStackLayout>
-        </Grid>
-
-        <!-- Modal estilizado para selección de metadatos y etiquetas online -->
-        <Grid x:Name="TagPickerOverlay" Grid.RowSpan="2" Grid.ColumnSpan="2"
-              IsVisible="False" BackgroundColor="#D908070E" Padding="20"
-              SizeChanged="OnDialogOverlaySizeChanged">
-            <Grid.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnTagPickerCancelClicked" />
-            </Grid.GestureRecognizers>
-            <Border x:Name="TagPickerCard" HorizontalOptions="Center" VerticalOptions="Center"
-                    MaximumWidthRequest="640" MaximumHeightRequest="560"
-                    BackgroundColor="{StaticResource Surface1}"
-                    Stroke="{StaticResource NeonBorder}" StrokeThickness="1.5"
-                    StrokeShape="RoundRectangle 22" Padding="22,20">
-                <Border.Shadow>
-                    <Shadow Brush="{StaticResource NeonPurple}" Offset="0,8" Radius="28" Opacity="0.35" />
-                </Border.Shadow>
-                <Border.GestureRecognizers>
-                    <TapGestureRecognizer />
-                </Border.GestureRecognizers>
-                <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="14">
-                    <VerticalStackLayout Grid.Row="0" Spacing="4">
-                        <Label Text="METADATOS Y ETIQUETAS ONLINE" Style="{StaticResource EyebrowLabel}" />
-                        <Label x:Name="TagPickerTitleLabel"
-                               TextColor="{StaticResource TextPrimary}"
-                               FontFamily="OpenSansSemibold"
-                               FontSize="18" FontAttributes="Bold"
-                               LineBreakMode="TailTruncation" />
-                        <Label x:Name="TagPickerSubtitleLabel"
-                               Text="Elige un resultado para aplicar título, serie y etiquetas automáticamente."
-                               TextColor="{StaticResource TextSecondary}"
-                               FontSize="12" />
-                    </VerticalStackLayout>
-
-                    <ScrollView x:Name="TagPickerScrollView" Grid.Row="1" MaximumHeightRequest="380">
-                        <VerticalStackLayout x:Name="TagPickerItemsLayout" Spacing="10" Padding="0,2,14,2" />
-                    </ScrollView>
-
-                    <FlexLayout Grid.Row="2" Direction="Row" Wrap="Wrap"
-                                JustifyContent="SpaceBetween" AlignItems="Center">
-                        <Button x:Name="TagPickerStopButton" Margin="0,0,8,0"
-                                Text="Detener descarga"
-                                IsVisible="False"
-                                Clicked="OnTagPickerStopClicked" />
-                        <Button x:Name="TagPickerCancelButton"
-                                Text="Cancelar"
-                                Clicked="OnTagPickerCancelClicked" />
-                    </FlexLayout>
-                </Grid>
-            </Border>
-        </Grid>
-
-        <!-- Modal estilizado general para alertas, confirmaciones, menús de acciones y edición de texto -->
-        <Grid x:Name="NebulaDialogOverlay" Grid.RowSpan="2" Grid.ColumnSpan="2"
-              IsVisible="False" BackgroundColor="#D908070E" Padding="20"
-              SizeChanged="OnDialogOverlaySizeChanged">
-            <Grid.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnNebulaDialogBackdropTapped" />
-            </Grid.GestureRecognizers>
-            <Border x:Name="NebulaDialogCard" HorizontalOptions="Center" VerticalOptions="Center"
-                    MaximumWidthRequest="540" MaximumHeightRequest="560"
-                    BackgroundColor="{StaticResource Surface1}"
-                    Stroke="{StaticResource NeonBorder}" StrokeThickness="1.5"
-                    StrokeShape="RoundRectangle 22" Padding="22,20">
-                <Border.Shadow>
-                    <Shadow Brush="{StaticResource NeonPurple}" Offset="0,8" Radius="28" Opacity="0.35" />
-                </Border.Shadow>
-                <Border.GestureRecognizers>
-                    <TapGestureRecognizer />
-                </Border.GestureRecognizers>
-                <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="14">
-                    <VerticalStackLayout Grid.Row="0" Spacing="4">
-                        <Label x:Name="NebulaDialogEyebrowLabel" Text="NEBULA READER" Style="{StaticResource EyebrowLabel}" />
-                        <Label x:Name="NebulaDialogTitleLabel"
-                               TextColor="{StaticResource TextPrimary}"
-                               FontFamily="OpenSansSemibold"
-                               FontSize="18" FontAttributes="Bold"
-                               LineBreakMode="WordWrap" />
-                        <Label x:Name="NebulaDialogMessageLabel"
-                               IsVisible="False"
-                               TextColor="{StaticResource TextSecondary}"
-                               FontSize="13"
-                               LineBreakMode="WordWrap" />
-                        <Label x:Name="NebulaDialogErrorLabel"
-                               IsVisible="False"
-                               TextColor="#FDA4AF"
-                               FontSize="13"
-                               LineBreakMode="WordWrap" />
-                    </VerticalStackLayout>
-
-                    <ScrollView x:Name="NebulaDialogScrollView" Grid.Row="1" MaximumHeightRequest="360">
-                        <VerticalStackLayout x:Name="NebulaDialogBodyLayout" Spacing="8" Padding="0,2,12,2">
-                            <Border x:Name="NebulaDialogInputBorder"
-                                    IsVisible="False"
-                                    BackgroundColor="{StaticResource Surface2}"
-                                    Stroke="{StaticResource NeonBorder}"
-                                    StrokeThickness="1"
-                                    StrokeShape="RoundRectangle 12"
-                                    Padding="10,4">
-                                <Entry x:Name="NebulaDialogEntry"
-                                       TextColor="{StaticResource TextPrimary}"
-                                       PlaceholderColor="{StaticResource TextMuted}"
-                                       BackgroundColor="Transparent"
-                                       Completed="OnNebulaDialogAcceptClicked" />
-                            </Border>
-                            <VerticalStackLayout x:Name="NebulaDialogCustomContent" Spacing="8" />
-                        </VerticalStackLayout>
-                    </ScrollView>
-
-                    <FlexLayout Grid.Row="2" Direction="Row" Wrap="Wrap"
-                                JustifyContent="End" AlignItems="Center">
-                        <Button x:Name="NebulaDialogCancelButton" Margin="0,0,10,0"
-                                Text="Cancelar"
-                                Clicked="OnNebulaDialogCancelClicked" />
-                        <Button x:Name="NebulaDialogAcceptButton"
-                                Text="Aceptar"
-                                Style="{StaticResource PrimaryNeonButton}"
-                                Clicked="OnNebulaDialogAcceptClicked" />
-                    </FlexLayout>
-                </Grid>
-            </Border>
         </Grid>
 
         <Border x:Name="LibrarySyncNotification" Grid.RowSpan="2" Grid.ColumnSpan="2"

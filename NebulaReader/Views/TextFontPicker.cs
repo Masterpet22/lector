@@ -100,8 +100,8 @@ internal static class TextFontPicker
             MinimumHeightRequest = 40,
             CornerRadius = 12,
             Padding = 8,
-            BackgroundColor = Color.FromArgb("#211C35"),
-            BorderColor = Color.FromArgb("#3A2F5E"),
+            BackgroundColor = NebulaTheme.ControlSurface,
+            BorderColor = NebulaTheme.ControlBorder,
             BorderWidth = 1
         };
         SemanticProperties.SetDescription(closeBtn, "Cerrar selector de fuente");
@@ -118,7 +118,7 @@ internal static class TextFontPicker
         var activeHint = new Label
         {
             FontSize = 12,
-            TextColor = Color.FromArgb("#D884FF")
+            TextColor = NebulaTheme.NeonPurpleBright
         };
 
         var optionsList = new VerticalStackLayout { Spacing = 8 };
@@ -131,7 +131,7 @@ internal static class TextFontPicker
             var indicator = new Label
             {
                 Text = "◉",
-                TextColor = Color.FromArgb("#D884FF"),
+                TextColor = NebulaTheme.NeonPurpleBright,
                 FontSize = 18,
                 HorizontalTextAlignment = TextAlignment.Center,
                 VerticalTextAlignment = TextAlignment.Center,
@@ -140,7 +140,7 @@ internal static class TextFontPicker
             var nameLabel = new Label
             {
                 Text = opt.DisplayName,
-                TextColor = Color.FromArgb("#F5F3FF"),
+                TextColor = NebulaTheme.TextPrimary,
                 FontFamily = TextFontCatalog.GetUiFontFamily(family),
                 FontSize = 15,
                 VerticalTextAlignment = TextAlignment.Center,
@@ -149,7 +149,7 @@ internal static class TextFontPicker
             ApplySystemTypeface(nameLabel);
             var statusLabel = new Label
             {
-                TextColor = Color.FromArgb("#D884FF"),
+                TextColor = NebulaTheme.NeonPurpleBright,
                 FontFamily = "OpenSansSemibold",
                 FontSize = 11.5,
                 FontAttributes = FontAttributes.Bold,
@@ -182,8 +182,8 @@ internal static class TextFontPicker
             };
             var optionCard = new Border
             {
-                BackgroundColor = Color.FromArgb("#1C1830"),
-                Stroke = Color.FromArgb("#2A2346"),
+                BackgroundColor = NebulaTheme.Surface2,
+                Stroke = NebulaTheme.SubtleBorder,
                 StrokeThickness = 1,
                 StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
                 Padding = new Thickness(14, 10),
@@ -197,8 +197,8 @@ internal static class TextFontPicker
             hitButton.Clicked += (_, _) => syncPreviewAction(family);
             hitButton.Focused += (_, _) =>
             {
-                optionCard.BackgroundColor = Color.FromArgb("#272142");
-                optionCard.Stroke = Color.FromArgb("#D884FF");
+                optionCard.BackgroundColor = NebulaTheme.Surface3;
+                optionCard.Stroke = NebulaTheme.NeonPurpleBright;
                 optionCard.StrokeThickness = 2;
             };
             hitButton.Unfocused += (_, _) => syncPreviewAction(pendingFamily);
@@ -211,18 +211,18 @@ internal static class TextFontPicker
         {
             Text = "Muestra de texto",
             FontSize = 12,
-            TextColor = Color.FromArgb("#B8ACC9")
+            TextColor = NebulaTheme.TextSecondary
         };
         var sampleWeb = new WebView
         {
             HeightRequest = 86,
-            BackgroundColor = Color.FromArgb("#1C1830"),
+            BackgroundColor = NebulaTheme.Surface2,
             InputTransparent = true
         };
         var sampleBorder = new Border
         {
-            BackgroundColor = Color.FromArgb("#1C1830"),
-            Stroke = Color.FromArgb("#2A2346"),
+            BackgroundColor = NebulaTheme.Surface2,
+            Stroke = NebulaTheme.SubtleBorder,
             StrokeThickness = 1,
             StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
             Padding = 2,
@@ -233,7 +233,7 @@ internal static class TextFontPicker
         {
             Text = "Las fuentes del sistema pueden variar entre Android y Windows.",
             FontSize = 11,
-            TextColor = Color.FromArgb("#9C92B8")
+            TextColor = NebulaTheme.TextMuted
         };
 
         var cancelBtn = new Button
@@ -243,14 +243,14 @@ internal static class TextFontPicker
             HeightRequest = 44,
             MinimumHeightRequest = 44,
             CornerRadius = 12,
-            BackgroundColor = Color.FromArgb("#211C35"),
-            BorderColor = Color.FromArgb("#3A2F5E"),
+            BackgroundColor = NebulaTheme.ControlSurface,
+            BorderColor = NebulaTheme.ControlBorder,
             BorderWidth = 1.2,
             TextColor = Colors.White
         };
         SemanticProperties.SetDescription(cancelBtn, "Cancelar y conservar la fuente anterior");
         cancelBtn.Focused += (_, _) => { cancelBtn.BorderColor = Colors.White; cancelBtn.BorderWidth = 2; };
-        cancelBtn.Unfocused += (_, _) => { cancelBtn.BorderColor = Color.FromArgb("#3A2F5E"); cancelBtn.BorderWidth = 1.2; };
+        cancelBtn.Unfocused += (_, _) => { cancelBtn.BorderColor = NebulaTheme.ControlBorder; cancelBtn.BorderWidth = 1.2; };
 
         var applyBtn = new Button
         {
@@ -260,14 +260,14 @@ internal static class TextFontPicker
             HeightRequest = 44,
             MinimumHeightRequest = 44,
             CornerRadius = 12,
-            BackgroundColor = Color.FromArgb("#B026FF"),
-            BorderColor = Color.FromArgb("#D884FF"),
+            BackgroundColor = NebulaTheme.NeonPurple,
+            BorderColor = NebulaTheme.NeonPurpleBright,
             BorderWidth = 1.2,
             TextColor = Colors.White
         };
         SemanticProperties.SetDescription(applyBtn, "Aplicar la fuente seleccionada");
         applyBtn.Focused += (_, _) => { applyBtn.BorderColor = Colors.White; applyBtn.BorderWidth = 2; };
-        applyBtn.Unfocused += (_, _) => { applyBtn.BorderColor = Color.FromArgb("#D884FF"); applyBtn.BorderWidth = 1.2; };
+        applyBtn.Unfocused += (_, _) => { applyBtn.BorderColor = NebulaTheme.NeonPurpleBright; applyBtn.BorderWidth = 1.2; };
 
         void SyncPreview(TextFontFamily candidate)
         {
@@ -281,8 +281,8 @@ internal static class TextFontPicker
             {
                 var isSelected = entry.Family == candidate;
                 var isCurrent = entry.Family == activeFamily;
-                entry.Card.BackgroundColor = isSelected ? Color.FromArgb("#272142") : Color.FromArgb("#1C1830");
-                entry.Card.Stroke = isSelected ? Color.FromArgb("#9D4EDD") : Color.FromArgb("#2A2346");
+                entry.Card.BackgroundColor = isSelected ? NebulaTheme.Surface3 : NebulaTheme.Surface2;
+                entry.Card.Stroke = isSelected ? NebulaTheme.NeonBorder : NebulaTheme.SubtleBorder;
                 entry.Card.StrokeThickness = isSelected ? 1.5 : 1;
                 entry.Indicator.Opacity = isSelected ? 1 : 0.2;
                 entry.Status.Text = isSelected ? (isCurrent ? "Activa" : "Vista previa") : (isCurrent ? "Actual" : string.Empty);
@@ -322,21 +322,21 @@ internal static class TextFontPicker
         var overlay = new Grid
         {
             ZIndex = 40,
-            BackgroundColor = Color.FromArgb("#D908070E"),
+            BackgroundColor = NebulaTheme.BackdropOverlay,
             Padding = new Thickness(16),
             VerticalOptions = LayoutOptions.Fill,
             HorizontalOptions = LayoutOptions.Fill
         };
         var card = new Border
         {
-            BackgroundColor = Color.FromArgb("#12101E"),
-            Stroke = Color.FromArgb("#9D4EDD"),
+            BackgroundColor = NebulaTheme.Surface1,
+            Stroke = NebulaTheme.NeonBorder,
             StrokeThickness = 1.5,
             StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 20 },
             MaximumWidthRequest = 480,
             VerticalOptions = LayoutOptions.Center,
             HorizontalOptions = LayoutOptions.Center,
-            Shadow = new Shadow { Brush = Color.FromArgb("#B026FF"), Offset = new Point(0, 8), Radius = 24, Opacity = 0.32f },
+            Shadow = new Shadow { Brush = NebulaTheme.NeonPurple, Offset = new Point(0, 8), Radius = 24, Opacity = 0.32f },
             Content = stack
         };
         card.GestureRecognizers.Add(new TapGestureRecognizer());

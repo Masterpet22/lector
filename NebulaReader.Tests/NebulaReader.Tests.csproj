@@ -32,6 +32,7 @@
     <Compile Include="..\NebulaReader\Models\PageFitMode.cs" Link="Core\PageFitMode.cs" />
     <Compile Include="..\NebulaReader\Models\ReaderVisualFilter.cs" Link="Core\ReaderVisualFilter.cs" />
     <Compile Include="..\NebulaReader\Models\TextFontFamily.cs" Link="Core\TextFontFamily.cs" />
+    <Compile Include="..\NebulaReader\Models\TextTypographyOptions.cs" Link="Core\TextTypographyOptions.cs" />
     <Compile Include="..\NebulaReader\Models\LibraryBackup.cs" Link="Core\LibraryBackup.cs" />
     <Compile Include="..\NebulaReader\Models\FolderImportReport.cs" Link="Core\FolderImportReport.cs" />
     <Compile Include="..\NebulaReader\Services\ILibraryBackupService.cs" Link="Core\ILibraryBackupService.cs" />
@@ -55,6 +56,7 @@
     <EmbeddedResource Include="Fixtures\mixed_and_scanned.pdf" />
     <EmbeddedResource Include="Fixtures\mixed_reflow_fixed.epub" />
     <EmbeddedResource Include="Fixtures\inline_symbols_regression.pdf" />
+    <EmbeddedResource Include="Fixtures\sample_comic.cb7" />
   </ItemGroup>
 
   <ItemGroup>
@@ -62,6 +64,7 @@
     <Compile Include="..\NebulaReader\Models\BookItem.cs" Link="Core\BookItem.cs" />
     <Compile Include="..\NebulaReader\Models\DocumentMetadataEdit.cs" Link="Core\DocumentMetadataEdit.cs" />
     <Compile Include="..\NebulaReader\Models\ReadingProgress.cs" Link="Core\ReadingProgress.cs" />
+    <Compile Include="..\NebulaReader\Models\ReadingSession.cs" Link="Core\ReadingSession.cs" />
     <Compile Include="..\NebulaReader\Services\LibraryDatabase.cs" Link="Core\LibraryDatabase.cs" />
     <Compile Include="..\NebulaReader\Services\ILibraryDatabase.cs" Link="Core\ILibraryDatabase.cs" />
     <Compile Include="..\NebulaReader\Models\LibraryDisplayItem.cs" Link="Core\LibraryDisplayItem.cs" />
@@ -69,6 +72,7 @@
     <Compile Include="..\NebulaReader\Services\LibraryViewModeCatalog.cs" Link="Core\LibraryViewModeCatalog.cs" />
     <Compile Include="..\NebulaReader\Services\IBookSource.cs" Link="Core\IBookSource.cs" />
     <Compile Include="..\NebulaReader\Services\IBookSourceFactory.cs" Link="Core\IBookSourceFactory.cs" />
+    <Compile Include="..\NebulaReader\Services\SeekableStreamBuffer.cs" Link="Core\SeekableStreamBuffer.cs" />
     <Compile Include="..\NebulaReader\Services\ICoverThumbnailService.cs" Link="Core\ICoverThumbnailService.cs" />
     <Compile Include="..\NebulaReader\Services\CoverThumbnailService.cs" Link="Core\CoverThumbnailService.cs" />
     <Compile Include="..\NebulaReader\Services\NaturalSortComparer.cs" Link="Core\NaturalSortComparer.cs" />
@@ -80,6 +84,7 @@
     <Compile Include="..\NebulaReader\Services\BookMetadataExtractor.cs" Link="Core\BookMetadataExtractor.cs" />
     <Compile Include="..\NebulaReader\Services\CbzBookSource.cs" Link="Core\CbzBookSource.cs" />
     <Compile Include="..\NebulaReader\Services\EpubBookSource.cs" Link="Core\EpubBookSource.cs" />
+    <Compile Include="..\NebulaReader\Services\EpubBookmarkFormatter.cs" Link="Core\EpubBookmarkFormatter.cs" />
     <Compile Include="..\NebulaReader\Services\ReadingTextStyle.cs" Link="Core\ReadingTextStyle.cs" />
     <Compile Include="..\NebulaReader\Services\TextFontCatalog.cs" Link="Core\TextFontCatalog.cs" />
     <Compile Include="..\NebulaReader\Services\OcrLanguageCatalog.cs" Link="Core\OcrLanguageCatalog.cs" />
@@ -98,10 +103,22 @@
     <Compile Include="..\NebulaReader\Services\PdfOcrCache.cs" Link="Core\PdfOcrCache.cs" />
     <Compile Include="..\NebulaReader\Services\PdfAdaptiveHtmlBuilder.cs" Link="Core\PdfAdaptiveHtmlBuilder.cs" />
     <Compile Include="..\NebulaReader\Services\DocumentTextSearch.cs" Link="Core\DocumentTextSearch.cs" />
+    <Compile Include="..\NebulaReader\Services\DocumentSearchNavigator.cs" Link="Core\DocumentSearchNavigator.cs" />
+    <Compile Include="..\NebulaReader\Services\CacheStorageInspector.cs" Link="Core\CacheStorageInspector.cs" />
     <Compile Include="..\NebulaReader\Services\ComicCoverDetector.cs" Link="Core\ComicCoverDetector.cs" />
+    <Compile Include="..\NebulaReader\Services\SolidArchiveDiskCache.cs" Link="Core\SolidArchiveDiskCache.cs" />
     <Compile Include="..\NebulaReader\Services\CbrBookSource.cs" Link="Core\CbrBookSource.cs" />
+    <Compile Include="..\NebulaReader\Services\Cb7BookSource.cs" Link="Core\Cb7BookSource.cs" />
+    <Compile Include="..\NebulaReader\Services\CbtBookSource.cs" Link="Core\CbtBookSource.cs" />
+    <Compile Include="..\NebulaReader\Services\DoublePageSpreadPlanner.cs" Link="Core\DoublePageSpreadPlanner.cs" />
+    <Compile Include="..\NebulaReader\Services\PageMarginCropper.cs" Link="Core\PageMarginCropper.cs" />
     <Compile Include="..\NebulaReader\Services\IPageCacheService.cs" Link="Core\IPageCacheService.cs" />
     <Compile Include="..\NebulaReader\Services\PageCacheService.cs" Link="Core\PageCacheService.cs" />
+    <Compile Include="..\NebulaReader\Services\ThumbnailLruCache.cs" Link="Core\ThumbnailLruCache.cs" />
+    <Compile Include="..\NebulaReader\Services\AsyncRenderPriorityGate.cs" Link="Core\AsyncRenderPriorityGate.cs" />
+    <Compile Include="..\NebulaReader\Services\ReadingStatsService.cs" Link="Core\ReadingStatsService.cs" />
+    <Compile Include="..\NebulaReader\Services\BookNotesExporter.cs" Link="Core\BookNotesExporter.cs" />
+    <Compile Include="..\NebulaReader\Services\TtsParagraphSplitter.cs" Link="Core\TtsParagraphSplitter.cs" />
   </ItemGroup>
 
 </Project>

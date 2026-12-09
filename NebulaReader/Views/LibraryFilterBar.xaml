@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:NebulaReader.ViewModels"
+             x:Class="NebulaReader.Views.LibraryFilterBar"
+             x:DataType="vm:LibraryViewModel">
+    <Grid x:Name="FilterGrid" ColumnDefinitions="*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="12">
+        <VerticalStackLayout x:Name="FormatGroup" Grid.Row="0" Grid.Column="0" Spacing="4">
+            <Label Text="Formato" Style="{StaticResource FilterCaption}" />
+            <Border x:Name="FormatBorder" BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
+                    StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
+                <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
+                    <Label Text="{Binding SelectedFormatLabel}"
+                           TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                    <Image x:Name="FormatChevron" Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
+                           Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
+                    <Button x:Name="FormatButton" Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
+                            SemanticProperties.Description="Filtrar por formato" Clicked="OnFormatClicked" />
+                </Grid>
+            </Border>
+        </VerticalStackLayout>
+
+        <VerticalStackLayout x:Name="StatusGroup" Grid.Row="1" Grid.Column="0" Spacing="4">
+            <Label Text="Estado" Style="{StaticResource FilterCaption}" />
+            <Border x:Name="StatusBorder" BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
+                    StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
+                <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
+                    <Label Text="{Binding SelectedStatusLabel}"
+                           TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                    <Image x:Name="StatusChevron" Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
+                           Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
+                    <Button x:Name="StatusButton" Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
+                            SemanticProperties.Description="Filtrar por estado de lectura" Clicked="OnStatusClicked" />
+                </Grid>
+            </Border>
+        </VerticalStackLayout>
+
+        <VerticalStackLayout x:Name="TagGroup" Grid.Row="2" Grid.Column="0" Spacing="4">
+            <Label Text="Etiqueta" Style="{StaticResource FilterCaption}" />
+            <Border x:Name="TagBorder" BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
+                    StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
+                <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
+                    <Label Text="{Binding SelectedTagFilterLabel}"
+                           TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                    <Image x:Name="TagChevron" Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
+                           Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
+                    <Button x:Name="TagButton" Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
+                            SemanticProperties.Description="Filtrar por etiqueta" Clicked="OnTagClicked" />
+                </Grid>
+            </Border>
+        </VerticalStackLayout>
+
+        <VerticalStackLayout x:Name="ShelfGroup" Grid.Row="3" Grid.Column="0" Spacing="4">
+            <Label Text="Estantería" Style="{StaticResource FilterCaption}" />
+            <Border x:Name="ShelfBorder" BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
+                    StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
+                <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
+                    <Label Text="{Binding SelectedShelfFilterLabel}"
+                           TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                    <Image x:Name="ShelfChevron" Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
+                           Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
+                    <Button x:Name="ShelfButton" Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
+                            SemanticProperties.Description="Filtrar por estantería" Clicked="OnShelfClicked" />
+                </Grid>
+            </Border>
+        </VerticalStackLayout>
+
+        <VerticalStackLayout x:Name="GroupingGroup" Grid.Row="4" Grid.Column="0" Spacing="4">
+            <Label Text="Organizar por" Style="{StaticResource FilterCaption}" />
+            <Border x:Name="GroupingBorder" BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
+                    StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
+                <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
+                    <Label Text="{Binding SelectedGroupingLabel}"
+                           TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                    <Image x:Name="GroupingChevron" Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
+                           Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
+                    <Button x:Name="GroupingButton" Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
+                            SemanticProperties.Description="Organizar biblioteca" Clicked="OnGroupingClicked" />
+                </Grid>
+            </Border>
+        </VerticalStackLayout>
+
+        <VerticalStackLayout x:Name="SortGroup" Grid.Row="5" Grid.Column="0" Spacing="4">
+            <Label Text="Ordenar por" Style="{StaticResource FilterCaption}" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                <Border x:Name="SortBorder" BackgroundColor="{StaticResource Surface2}" Stroke="{StaticResource SubtleBorder}"
+                        StrokeThickness="1" StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="44">
+                    <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
+                        <Label Text="{Binding SelectedSortLabel}"
+                               TextColor="{StaticResource TextPrimary}" LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                        <Image x:Name="SortChevron" Grid.Column="1" Source="nebula_chevron_down.png" WidthRequest="16" HeightRequest="16"
+                               Aspect="AspectFit" VerticalOptions="Center" InputTransparent="True" />
+                        <Button x:Name="SortButton" Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0" Padding="0" MinimumHeightRequest="44"
+                                SemanticProperties.Description="Elegir criterio de ordenación" Clicked="OnSortClicked" />
+                    </Grid>
+                </Border>
+                <Button x:Name="SortDirectionButton" Grid.Column="1"
+                        Text="{Binding SortDirectionLabel}"
+                        WidthRequest="44" MinimumWidthRequest="44" MinimumHeightRequest="44"
+                        CornerRadius="14" Padding="0" FontAttributes="Bold"
+                        BackgroundColor="{StaticResource Surface2}"
+                        BorderColor="{StaticResource SubtleBorder}" BorderWidth="1"
+                        TextColor="{StaticResource NeonPurpleBright}"
+                        ToolTipProperties.Text="Cambiar orden ascendente o descendente"
+                        SemanticProperties.Description="Invertir orden ascendente o descendente"
+                        Command="{Binding ToggleSortDirectionCommand}" />
+            </Grid>
+        </VerticalStackLayout>
+
+        <Button x:Name="FavoritesToggleButton" Grid.Row="6" Grid.Column="0"
+                Text="{Binding FavoritesFilterLabel}"
+                MinimumHeightRequest="44" CornerRadius="14" Padding="12,6"
+                BackgroundColor="{StaticResource Surface2}"
+                BorderColor="{StaticResource SubtleBorder}" BorderWidth="1"
+                TextColor="{StaticResource TextPrimary}"
+                ToolTipProperties.Text="Mostrar solo documentos marcados como favoritos"
+                SemanticProperties.Description="Filtrar solo favoritos"
+                Command="{Binding ToggleFavoritesOnlyCommand}">
+            <Button.Triggers>
+                <DataTrigger TargetType="Button" Binding="{Binding FavoritesOnly}" Value="True">
+                    <Setter Property="BackgroundColor" Value="{StaticResource NeonPurpleDeep}" />
+                    <Setter Property="BorderColor" Value="{StaticResource SelectedBorder}" />
+                </DataTrigger>
+            </Button.Triggers>
+        </Button>
+    </Grid>
+</ContentView>

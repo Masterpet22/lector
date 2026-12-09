@@ -10,6 +10,8 @@ public partial class BookSourceFactory : IBookSourceFactory
     private const int HeaderInspectLength = 1024;
     private static readonly byte[] PdfMagic = "%PDF-"u8.ToArray();
     private static readonly byte[] RarMagicPrefix = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07];
+    private static readonly byte[] SevenZipMagic = [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C];
+    private static readonly byte[] TarUstarMagic = "ustar"u8.ToArray();
 
     public async Task<IBookSource> CreateAsync(string filePathOrUri, CancellationToken ct = default)
     {
@@ -33,7 +35,7 @@ public partial class BookSourceFactory : IBookSourceFactory
                     return await PdfBookSource.OpenAsync(filePathOrUri, title, ct).ConfigureAwait(false);
                 }
 
-                var seekablePdfStream = await EnsureSeekableAsync(stream, ct).ConfigureAwait(false);
+                var seekablePdfStream = await EnsureSeekableAsync(stream, header.AsMemory(0, bytesRead), ct).ConfigureAwait(false);
                 try
                 {
                     return await PdfBookSource.OpenAsync(title, seekablePdfStream, ct).ConfigureAwait(false);
@@ -44,15 +46,17 @@ public partial class BookSourceFactory : IBookSourceFactory
                 }
             }
 
-            if (format is BookFormat.Cbz or BookFormat.Cbr or BookFormat.Epub)
+            if (format is BookFormat.Cbz or BookFormat.Cbr or BookFormat.Cb7 or BookFormat.Cbt or BookFormat.Epub)
             {
-                var seekableStream = await EnsureSeekableAsync(stream, ct).ConfigureAwait(false);
+                var seekableStream = await EnsureSeekableAsync(stream, header.AsMemory(0, bytesRead), ct).ConfigureAwait(false);
                 try
                 {
                     return format switch
                     {
                         BookFormat.Cbz => new CbzBookSource(title, seekableStream, leaveOpen: false),
                         BookFormat.Cbr => new CbrBookSource(title, seekableStream, leaveOpen: false),
+                        BookFormat.Cb7 => new Cb7BookSource(title, seekableStream, leaveOpen: false),
+                        BookFormat.Cbt => new CbtBookSource(title, seekableStream, leaveOpen: false),
                         _ => new EpubBookSource(title, seekableStream)
                     };
                 }
@@ -64,7 +68,7 @@ public partial class BookSourceFactory : IBookSourceFactory
             }
 
             await stream.DisposeAsync().ConfigureAwait(false);
-            throw new NotSupportedException($"Formato no soportado para '{filePathOrUri}'. Se esperaba CBZ, CBR, PDF o EPUB.");
+            throw new NotSupportedException($"Formato no soportado para '{filePathOrUri}'. Se esperaba CBZ, CBR, CB7, CBT, PDF o EPUB.");
         }
         catch
         {
@@ -105,7 +109,7 @@ public partial class BookSourceFactory : IBookSourceFactory
                 return new BookMetadata(null, Array.Empty<string>(), null);
             }
 
-            if (format == BookFormat.Pdf)
+            if (format == BookFormat.Pdf && stream.CanSeek)
             {
                 await using (stream.ConfigureAwait(false))
                 {
@@ -113,7 +117,7 @@ public partial class BookSourceFactory : IBookSourceFactory
                 }
             }
 
-            var seekableStream = await EnsureSeekableAsync(stream, ct).ConfigureAwait(false);
+            var seekableStream = await EnsureSeekableAsync(stream, header.AsMemory(0, bytesRead), ct).ConfigureAwait(false);
             await using (seekableStream.ConfigureAwait(false))
             {
                 return BookMetadataExtractor.ExtractFromStream(seekableStream, format, title);
@@ -139,6 +143,18 @@ public partial class BookSourceFactory : IBookSourceFactory
             headerBytes[..RarMagicPrefix.Length].SequenceEqual(RarMagicPrefix))
         {
             return BookFormat.Cbr;
+        }
+
+        if (headerBytes.Length >= SevenZipMagic.Length &&
+            headerBytes[..SevenZipMagic.Length].SequenceEqual(SevenZipMagic))
+        {
+            return BookFormat.Cb7;
+        }
+
+        if (headerBytes.Length >= 257 + TarUstarMagic.Length &&
+            headerBytes.Slice(257, TarUstarMagic.Length).SequenceEqual(TarUstarMagic))
+        {
+            return BookFormat.Cbt;
         }
 
         if (headerBytes.Length >= PdfMagic.Length &&
@@ -178,6 +194,8 @@ public partial class BookSourceFactory : IBookSourceFactory
         {
             ".cbz" or ".zip" => BookFormat.Cbz,
             ".cbr" or ".rar" => BookFormat.Cbr,
+            ".cb7" or ".7z" => BookFormat.Cb7,
+            ".cbt" or ".tar" => BookFormat.Cbt,
             ".pdf" => BookFormat.Pdf,
             ".epub" => BookFormat.Epub,
             _ => BookFormat.Unknown
@@ -203,59 +221,15 @@ public partial class BookSourceFactory : IBookSourceFactory
         return (platformStream, title, fileName, true);
     }
 
-    private static async Task<int> ReadHeaderBytesAsync(Stream stream, byte[] buffer, CancellationToken ct)
-    {
-        var totalRead = 0;
-        while (totalRead < buffer.Length)
-        {
-            var read = await stream.ReadAsync(buffer.AsMemory(totalRead, buffer.Length - totalRead), ct).ConfigureAwait(false);
-            if (read == 0) break;
-            totalRead += read;
-        }
+    private static Task<int> ReadHeaderBytesAsync(Stream stream, byte[] buffer, CancellationToken ct) =>
+        SeekableStreamBuffer.ReadHeaderBytesAsync(stream, buffer, ct);
 
-        if (stream.CanSeek)
-        {
-            stream.Position = 0;
-        }
-
-        return totalRead;
-    }
-
-    private static async Task<Stream> EnsureSeekableAsync(Stream stream, CancellationToken ct)
-    {
-        if (stream.CanSeek)
-        {
-            stream.Position = 0;
-            return stream;
-        }
-
-        // Respalda streams no buscables (p. ej. Android SAF content://) en caché en disco con DeleteOnClose
-        // para evitar cargar archivos CBR/CBZ grandes completos en RAM.
-        var tempDir = Path.Combine(FileSystem.CacheDirectory, "stream_cache");
-        Directory.CreateDirectory(tempDir);
-        var tempPath = Path.Combine(tempDir, $"nebula_{Guid.NewGuid():N}.tmp");
-
-        var backingStream = new FileStream(
-            tempPath,
-            FileMode.Create,
-            FileAccess.ReadWrite,
-            FileShare.None,
-            bufferSize: 81920,
-            FileOptions.Asynchronous | FileOptions.DeleteOnClose);
-
-        try
-        {
-            await stream.CopyToAsync(backingStream, 81920, ct).ConfigureAwait(false);
-            await stream.DisposeAsync().ConfigureAwait(false);
-            backingStream.Position = 0;
-            return backingStream;
-        }
-        catch
-        {
-            await backingStream.DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
-    }
+    private static Task<Stream> EnsureSeekableAsync(Stream stream, ReadOnlyMemory<byte> prefetchedHeader, CancellationToken ct) =>
+        SeekableStreamBuffer.EnsureSeekableAsync(
+            stream,
+            prefetchedHeader,
+            Path.Combine(FileSystem.CacheDirectory, "stream_cache"),
+            ct);
 
     private partial Task<(Stream Stream, string Title, string? FileName)> OpenPlatformUriAsync(string uriString, CancellationToken ct);
 }

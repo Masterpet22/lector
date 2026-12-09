@@ -9,11 +9,13 @@ public partial class FilePickerService : IFilePickerService
     {
         ".cbz",
         ".cbr",
+        ".cb7",
+        ".cbt",
         ".pdf",
         ".epub"
     };
 
-    private static readonly string[] PickerExtensions = [".cbz", ".cbr", ".pdf", ".epub"];
+    private static readonly string[] PickerExtensions = [".cbz", ".cbr", ".cb7", ".cbt", ".pdf", ".epub"];
 
     public async Task<string?> PickBookFileAsync(CancellationToken ct = default)
     {
@@ -25,13 +27,13 @@ public partial class FilePickerService : IFilePickerService
 
         var fileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
         {
-            { DevicePlatform.Android, new[] { "application/pdf", "application/epub+zip", "application/vnd.comicbook+zip", "application/vnd.comicbook-rar", "application/zip", "application/x-rar-compressed", "*/*" } },
+            { DevicePlatform.Android, new[] { "application/pdf", "application/epub+zip", "application/vnd.comicbook+zip", "application/vnd.comicbook-rar", "application/x-cb7", "application/x-7z-compressed", "application/x-cbt", "application/x-tar", "application/zip", "application/x-rar-compressed", "*/*" } },
             { DevicePlatform.WinUI, PickerExtensions }
         });
 
         var result = await FilePicker.Default.PickAsync(new PickOptions
         {
-            PickerTitle = "Selecciona un CBZ, CBR, PDF o EPUB",
+            PickerTitle = "Selecciona un CBZ, CBR, CB7, CBT, PDF o EPUB",
             FileTypes = fileTypes
         });
 
@@ -73,6 +75,13 @@ public partial class FilePickerService : IFilePickerService
         return SaveBackupPlatformAsync(source, suggestedName, ct);
     }
 
+    public Task<bool> SaveTextDocumentAsync(string content, string suggestedName, string extension = ".md", CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentException.ThrowIfNullOrWhiteSpace(suggestedName);
+        return SaveTextDocumentPlatformAsync(content, suggestedName, extension, ct);
+    }
+
     internal static bool IsSupportedBookFileName(string? fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName) || fileName.StartsWith('.'))
@@ -87,4 +96,5 @@ public partial class FilePickerService : IFilePickerService
     private partial Task<string?> PickBookFilePlatformAsync(CancellationToken ct);
     private partial Task<IReadOnlyList<string>> EnumerateBookFilesPlatformAsync(string folderPathOrUri, CancellationToken ct);
     private partial Task<bool> SaveBackupPlatformAsync(Stream source, string suggestedName, CancellationToken ct);
+    private partial Task<bool> SaveTextDocumentPlatformAsync(string content, string suggestedName, string extension, CancellationToken ct);
 }

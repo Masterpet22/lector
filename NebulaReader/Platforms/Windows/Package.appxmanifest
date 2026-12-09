@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
@@ -43,6 +43,8 @@
             <uap:SupportedFileTypes>
               <uap:FileType>.cbz</uap:FileType>
               <uap:FileType>.cbr</uap:FileType>
+              <uap:FileType>.cb7</uap:FileType>
+              <uap:FileType>.cbt</uap:FileType>
               <uap:FileType>.pdf</uap:FileType>
               <uap:FileType>.epub</uap:FileType>
             </uap:SupportedFileTypes>

@@ -3,11 +3,13 @@ using SkiaSharp;
 namespace NebulaReader.Services;
 
 /// <summary>
-/// Caché en memoria (ventana deslizante LRU de 3 páginas) con liberación explícita de bitmaps SkiaSharp.
+/// Caché en memoria con ventana deslizante y presupuesto de RAM en bytes, con liberación determinista de bitmaps SkiaSharp.
 /// </summary>
 public interface IPageCacheService
 {
     int MaxCachedPages { get; }
+    long MaxCachedBytes { get; }
+    long CurrentCachedBytes { get; }
     bool TryDrawBitmap(string bookId, int pageIndex, Action<SKBitmap> drawAction);
     bool TryDrawPage(string bookId, int pageIndex, int? preferredFitWidthPx, Action<SKImage?, SKBitmap> drawAction);
     IDisposable? TryPinBitmap(string bookId, int pageIndex, out SKBitmap? bitmap);

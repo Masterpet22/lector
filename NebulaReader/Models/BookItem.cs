@@ -65,4 +65,11 @@ public partial class BookItem : ObservableObject
 
     [ObservableProperty]
     public partial ReadingStatus Status { get; set; } = ReadingStatus.Unread;
+
+    [ObservableProperty]
+    public partial bool IsFavorite { get; set; }
+
+    /// <summary>Estanterías o colecciones personalizadas separadas por coma (p. ej. "Por leer, Estudio").</summary>
+    [ObservableProperty]
+    public partial string? Shelf { get; set; }
 }

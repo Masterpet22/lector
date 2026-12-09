@@ -15,6 +15,7 @@ public sealed class LibraryBackup
     public BackupGlobalPreferences? GlobalPreferences { get; set; }
     [JsonRequired]
     public List<BackupBook> Books { get; set; } = [];
+    public List<ReadingSession>? ReadingSessions { get; set; }
 }
 
 public sealed class BackupGlobalPreferences
@@ -26,6 +27,9 @@ public sealed class BackupGlobalPreferences
     public bool? VolumeButtonNavigationEnabled { get; set; }
     public TextFontFamily? DefaultTextFontFamily { get; set; }
     public int? DefaultTextFontPercent { get; set; }
+    public TextReaderTheme? DefaultTextTheme { get; set; }
+    public TextLineSpacing? DefaultTextLineSpacing { get; set; }
+    public TextHorizontalMargins? DefaultTextHorizontalMargins { get; set; }
     public string? OnlineTagLanguage { get; set; }
 }
 
@@ -51,6 +55,8 @@ public sealed class BackupBook
     public DateTime? LastReadAtUtc { get; set; }
     public string? SeriesName { get; set; }
     public string? Tags { get; set; }
+    public bool IsFavorite { get; set; }
+    public string? Shelf { get; set; }
     public string? Author { get; set; }
     public DateTime? PublicationDate { get; set; }
     public string? Publisher { get; set; }

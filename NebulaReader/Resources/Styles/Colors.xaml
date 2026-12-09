@@ -24,6 +24,31 @@
     <Color x:Key="TextSecondary">#A99FC8</Color>
     <Color x:Key="TextMuted">#978BB8</Color>
 
+    <!-- Tokens semánticos para paneles, diálogos y lectores construidos por código -->
+    <Color x:Key="BackdropOverlay">#D908070E</Color>
+    <Color x:Key="PanelOverlay">#F2120F1F</Color>
+    <Color x:Key="ControlSurface">#211C35</Color>
+    <Color x:Key="ControlBorder">#3A2F5E</Color>
+    <Color x:Key="CardActionSurface">#282240</Color>
+    <Color x:Key="CardActionBorder">#3E3466</Color>
+    <Color x:Key="SelectedButtonSurface">#62358B</Color>
+    <Color x:Key="SelectedBorder">#C084FC</Color>
+    <Color x:Key="SliderTrack">#A443EE</Color>
+    <Color x:Key="SliderThumb">#D582FF</Color>
+    <Color x:Key="ReaderNightBg">#121018</Color>
+    <Color x:Key="AccentBannerBorder">#4C387A</Color>
+    <Color x:Key="AccentBannerText">#E9D5FF</Color>
+    <Color x:Key="AccentQuoteText">#E9B5FF</Color>
+    <Color x:Key="BodyMutedText">#DDD6E9</Color>
+    <Color x:Key="DestructiveBg">#2E1424</Color>
+    <Color x:Key="DestructiveHoverBg">#421931</Color>
+    <Color x:Key="DestructiveBorder">#9F1239</Color>
+    <Color x:Key="DestructiveAccent">#FB7185</Color>
+    <Color x:Key="DestructiveText">#FFE4E6</Color>
+    <Color x:Key="DestructiveActionSurface">#3A1D2E</Color>
+    <Color x:Key="DestructiveActionBorder">#7A3458</Color>
+    <Color x:Key="ErrorText">#FDA4AF</Color>
+
     <!-- Tokens base MAUI alineados al tema oscuro neón -->
     <Color x:Key="Primary">#B026FF</Color>
     <Color x:Key="PrimaryDark">#B026FF</Color>

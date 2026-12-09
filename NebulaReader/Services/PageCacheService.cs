@@ -3,19 +3,30 @@ using SkiaSharp;
 namespace NebulaReader.Services;
 
 /// <summary>
-/// Implementación Singleton de caché LRU acotada a una ventana de 3 páginas [actual - 1, actual, actual + 1].
-/// Invoca Dispose() de forma determinista sobre los bitmaps expulsados para evitar OutOfMemoryException.
+/// Implementación Singleton de caché de páginas con ventana deslizante y presupuesto de RAM en bytes.
+/// Fija referencias (pinning) antes de pintar para evitar contención de lock durante el rasterizado Skia
+/// e invoca Dispose() de forma determinista al liberar el último pin.
 /// </summary>
 public sealed class PageCacheService : IPageCacheService, IDisposable
 {
-    private sealed class CacheEntry(SKBitmap bitmap, SKImage? image)
+    public const long DefaultMobileMaxCachedBytes = 150L * 1024 * 1024;
+    public const long DefaultDesktopMaxCachedBytes = 350L * 1024 * 1024;
+
+#if ANDROID
+    public static long DefaultMaxCachedBytes => DefaultMobileMaxCachedBytes;
+    public static bool DefaultCreateGpuImage => true;
+#else
+    public static long DefaultMaxCachedBytes => DefaultDesktopMaxCachedBytes;
+    public static bool DefaultCreateGpuImage => false;
+#endif
+
+    private sealed class FittedSlot(SKBitmap bitmap, int widthPx)
     {
         private int _pinCount = 1;
 
         public SKBitmap Bitmap { get; } = bitmap;
-        public SKImage? Image { get; } = image;
-        public SKBitmap? FittedBitmap { get; set; }
-        public int FittedWidth { get; set; }
+        public int WidthPx { get; } = widthPx;
+        public long EstimatedBytes { get; } = Math.Max(0L, bitmap.ByteCount);
 
         public bool TryPin()
         {
@@ -34,8 +45,41 @@ public sealed class PageCacheService : IPageCacheService, IDisposable
         {
             if (Interlocked.Decrement(ref _pinCount) == 0)
             {
-                FittedBitmap?.Dispose();
-                FittedBitmap = null;
+                Bitmap.Dispose();
+            }
+        }
+    }
+
+    private sealed class CacheEntry(SKBitmap bitmap, SKImage? image, long sequenceId)
+    {
+        private int _pinCount = 1;
+
+        public SKBitmap Bitmap { get; } = bitmap;
+        public SKImage? Image { get; } = image;
+        public FittedSlot? Fitted { get; set; }
+        public long SequenceId { get; set; } = sequenceId;
+        public long BaseBytes { get; } = Math.Max(0L, bitmap.ByteCount) + (image != null ? Math.Max(0L, bitmap.ByteCount) : 0L);
+        public long EstimatedBytes => BaseBytes + (Fitted?.EstimatedBytes ?? 0L);
+
+        public bool TryPin()
+        {
+            while (true)
+            {
+                var current = Volatile.Read(ref _pinCount);
+                if (current <= 0) return false;
+                if (Interlocked.CompareExchange(ref _pinCount, current + 1, current) == current)
+                {
+                    return true;
+                }
+            }
+        }
+
+        public void Unpin()
+        {
+            if (Interlocked.Decrement(ref _pinCount) == 0)
+            {
+                Fitted?.Unpin();
+                Fitted = null;
                 Image?.Dispose();
                 Bitmap.Dispose();
             }
@@ -54,8 +98,39 @@ public sealed class PageCacheService : IPageCacheService, IDisposable
 
     private readonly Dictionary<(string BookId, int PageIndex), CacheEntry> _entries = new();
     private readonly object _syncRoot = new();
+    private readonly bool _createGpuImage;
+    private long _currentCachedBytes;
+    private long _nextSequenceId;
+
+    public PageCacheService()
+        : this(DefaultMaxCachedBytes, DefaultCreateGpuImage)
+    {
+    }
+
+    public PageCacheService(long maxCachedBytes, bool createGpuImage = false)
+    {
+        if (maxCachedBytes <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxCachedBytes), "El presupuesto de memoria debe ser positivo.");
+        }
+
+        MaxCachedBytes = maxCachedBytes;
+        _createGpuImage = createGpuImage;
+    }
 
     public int MaxCachedPages => 3;
+    public long MaxCachedBytes { get; }
+
+    public long CurrentCachedBytes
+    {
+        get
+        {
+            lock (_syncRoot)
+            {
+                return _currentCachedBytes;
+            }
+        }
+    }
 
     public bool TryDrawBitmap(string bookId, int pageIndex, Action<SKBitmap> drawAction)
     {
@@ -67,18 +142,40 @@ public sealed class PageCacheService : IPageCacheService, IDisposable
     {
         ArgumentNullException.ThrowIfNull(drawAction);
 
+        CacheEntry? pinnedEntry = null;
+        FittedSlot? pinnedFitted = null;
+
         lock (_syncRoot)
         {
-            if (_entries.TryGetValue((bookId, pageIndex), out var entry))
+            if (_entries.TryGetValue((bookId, pageIndex), out var entry) && entry.TryPin())
             {
-                var useFitted = preferredFitWidthPx is > 64
-                    && entry.FittedBitmap != null
-                    && Math.Abs(entry.FittedWidth - preferredFitWidthPx.Value) <= 4;
+                pinnedEntry = entry;
+                entry.SequenceId = ++_nextSequenceId;
 
-                drawAction(entry.Image, useFitted ? entry.FittedBitmap! : entry.Bitmap);
-                return true;
+                if (preferredFitWidthPx is > 64
+                    && entry.Fitted is { } fitted
+                    && Math.Abs(fitted.WidthPx - preferredFitWidthPx.Value) <= 4
+                    && fitted.TryPin())
+                {
+                    pinnedFitted = fitted;
+                }
             }
+        }
+
+        if (pinnedEntry == null)
+        {
             return false;
+        }
+
+        try
+        {
+            drawAction(pinnedEntry.Image, pinnedFitted?.Bitmap ?? pinnedEntry.Bitmap);
+            return true;
+        }
+        finally
+        {
+            pinnedFitted?.Unpin();
+            pinnedEntry.Unpin();
         }
     }
 
@@ -88,6 +185,7 @@ public sealed class PageCacheService : IPageCacheService, IDisposable
         {
             if (_entries.TryGetValue((bookId, pageIndex), out var entry) && entry.TryPin())
             {
+                entry.SequenceId = ++_nextSequenceId;
                 bitmap = entry.Bitmap;
                 return new EntryPin(entry);
             }
@@ -101,25 +199,32 @@ public sealed class PageCacheService : IPageCacheService, IDisposable
     {
         ArgumentNullException.ThrowIfNull(fittedBitmap);
 
-        SKBitmap? staleFitted = null;
+        FittedSlot? staleFitted = null;
+        SKBitmap? untrackedBitmap = null;
+        List<CacheEntry>? evicted = null;
+
         lock (_syncRoot)
         {
             if (_entries.TryGetValue((bookId, pageIndex), out var entry))
             {
-                if (!ReferenceEquals(entry.FittedBitmap, fittedBitmap))
+                if (!ReferenceEquals(entry.Fitted?.Bitmap, fittedBitmap))
                 {
-                    staleFitted = entry.FittedBitmap;
-                    entry.FittedBitmap = fittedBitmap;
-                    entry.FittedWidth = fittedWidthPx;
+                    staleFitted = entry.Fitted;
+                    var nextSlot = new FittedSlot(fittedBitmap, fittedWidthPx);
+                    _currentCachedBytes = Math.Max(0L, _currentCachedBytes - (staleFitted?.EstimatedBytes ?? 0L)) + nextSlot.EstimatedBytes;
+                    entry.Fitted = nextSlot;
+                    EnforceMemoryBudgetCore(bookId, pageIndex, ref evicted);
                 }
             }
             else
             {
-                staleFitted = fittedBitmap;
+                untrackedBitmap = fittedBitmap;
             }
         }
 
-        staleFitted?.Dispose();
+        staleFitted?.Unpin();
+        untrackedBitmap?.Dispose();
+        DisposeEntries(evicted);
     }
 
     public bool ContainsPage(string bookId, int pageIndex)
@@ -139,23 +244,45 @@ public sealed class PageCacheService : IPageCacheService, IDisposable
     {
         ArgumentNullException.ThrowIfNull(bitmap);
         bitmap.SetImmutable();
-        var image = SKImage.FromBitmap(bitmap);
-        var nextEntry = new CacheEntry(bitmap, image);
+        var image = _createGpuImage ? SKImage.FromBitmap(bitmap) : null;
+        var nextEntry = new CacheEntry(bitmap, image, sequenceId: 0);
 
+        SKImage? duplicateImage = null;
         List<CacheEntry>? evicted = null;
         lock (_syncRoot)
         {
+            nextEntry.SequenceId = ++_nextSequenceId;
             var key = (bookId, pageIndex);
-            if (_entries.TryGetValue(key, out var previous) && !ReferenceEquals(previous.Bitmap, bitmap))
+            if (_entries.TryGetValue(key, out var previous))
             {
-                evicted ??= [];
-                evicted.Add(previous);
+                if (ReferenceEquals(previous.Bitmap, bitmap))
+                {
+                    previous.SequenceId = nextEntry.SequenceId;
+                    duplicateImage = image;
+                    CollectEvictedOutsideWindowCore(bookId, minKeepPageIndex, maxKeepPageIndex, ref evicted);
+                    EnforceMemoryBudgetCore(bookId, pageIndex, ref evicted);
+                }
+                else
+                {
+                    _currentCachedBytes = Math.Max(0L, _currentCachedBytes - previous.EstimatedBytes);
+                    evicted ??= [];
+                    evicted.Add(previous);
+                    _entries[key] = nextEntry;
+                    _currentCachedBytes += nextEntry.EstimatedBytes;
+                    CollectEvictedOutsideWindowCore(bookId, minKeepPageIndex, maxKeepPageIndex, ref evicted);
+                    EnforceMemoryBudgetCore(bookId, pageIndex, ref evicted);
+                }
             }
-
-            _entries[key] = nextEntry;
-            CollectEvictedOutsideWindowCore(bookId, minKeepPageIndex, maxKeepPageIndex, ref evicted);
+            else
+            {
+                _entries[key] = nextEntry;
+                _currentCachedBytes += nextEntry.EstimatedBytes;
+                CollectEvictedOutsideWindowCore(bookId, minKeepPageIndex, maxKeepPageIndex, ref evicted);
+                EnforceMemoryBudgetCore(bookId, pageIndex, ref evicted);
+            }
         }
 
+        duplicateImage?.Dispose();
         DisposeEntries(evicted);
     }
 
@@ -185,6 +312,7 @@ public sealed class PageCacheService : IPageCacheService, IDisposable
             {
                 if (_entries.Remove(key, out var entry))
                 {
+                    _currentCachedBytes = Math.Max(0L, _currentCachedBytes - entry.EstimatedBytes);
                     removed ??= [];
                     removed.Add(entry);
                 }
@@ -204,6 +332,8 @@ public sealed class PageCacheService : IPageCacheService, IDisposable
                 all = _entries.Values.ToList();
                 _entries.Clear();
             }
+
+            _currentCachedBytes = 0;
         }
 
         DisposeEntries(all);
@@ -225,9 +355,60 @@ public sealed class PageCacheService : IPageCacheService, IDisposable
         {
             if (_entries.Remove(key, out var entry))
             {
+                _currentCachedBytes = Math.Max(0L, _currentCachedBytes - entry.EstimatedBytes);
                 evicted ??= [];
                 evicted.Add(entry);
             }
+        }
+    }
+
+    private void EnforceMemoryBudgetCore(
+        string protectedBookId,
+        int protectedPageIndex,
+        ref List<CacheEntry>? evicted)
+    {
+        while (_currentCachedBytes > MaxCachedBytes && _entries.Count > 1)
+        {
+            var hasVictim = false;
+            (string BookId, int PageIndex) victimKey = default;
+            var victimOtherBook = false;
+            var victimDistance = -1;
+            var victimSequence = long.MaxValue;
+
+            foreach (var pair in _entries)
+            {
+                if (pair.Key.BookId == protectedBookId && pair.Key.PageIndex == protectedPageIndex)
+                {
+                    continue;
+                }
+
+                var otherBook = pair.Key.BookId != protectedBookId;
+                var distance = otherBook ? int.MaxValue : Math.Abs(pair.Key.PageIndex - protectedPageIndex);
+                var sequence = pair.Value.SequenceId;
+
+                var isBetterVictim = !hasVictim
+                    || (otherBook && !victimOtherBook)
+                    || (otherBook == victimOtherBook && distance > victimDistance)
+                    || (otherBook == victimOtherBook && distance == victimDistance && sequence < victimSequence);
+
+                if (isBetterVictim)
+                {
+                    hasVictim = true;
+                    victimKey = pair.Key;
+                    victimOtherBook = otherBook;
+                    victimDistance = distance;
+                    victimSequence = sequence;
+                }
+            }
+
+            if (!hasVictim || !_entries.Remove(victimKey, out var entry))
+            {
+                break;
+            }
+
+            _currentCachedBytes = Math.Max(0L, _currentCachedBytes - entry.EstimatedBytes);
+            evicted ??= [];
+            evicted.Add(entry);
         }
     }
 

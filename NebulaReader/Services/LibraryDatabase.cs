@@ -463,6 +463,8 @@ public sealed class LibraryDatabase : ILibraryDatabase
                         Title = entry.Title,
                         SeriesName = entry.SeriesName,
                         Tags = entry.Tags,
+                        IsFavorite = entry.IsFavorite,
+                        Shelf = LibraryBrowseService.NormalizeShelves([entry.Shelf ?? string.Empty]),
                         Author = entry.Author,
                         PublicationDate = entry.PublicationDate,
                         Publisher = entry.Publisher,
@@ -522,6 +524,11 @@ public sealed class LibraryDatabase : ILibraryDatabase
                         book.TagsEditedManually = true;
                     }
                     else if (!book.TagsEditedManually && string.IsNullOrWhiteSpace(book.Tags)) book.Tags = entry.Tags;
+                    book.IsFavorite |= entry.IsFavorite;
+                    if (!string.IsNullOrWhiteSpace(entry.Shelf))
+                    {
+                        book.Shelf = LibraryBrowseService.NormalizeShelves([book.Shelf ?? string.Empty, entry.Shelf]);
+                    }
                     if (string.IsNullOrWhiteSpace(book.Author)) book.Author = entry.Author;
                     if (book.PublicationDate == null) book.PublicationDate = entry.PublicationDate;
                     if (string.IsNullOrWhiteSpace(book.Publisher)) book.Publisher = entry.Publisher;
@@ -629,13 +636,87 @@ public sealed class LibraryDatabase : ILibraryDatabase
                         PageFitMode = entry.Preferences.PageFitMode,
                         RightToLeftManga = entry.Preferences.RightToLeftManga,
                         VisualFilter = entry.Preferences.VisualFilter,
+                        CoverSoloInDoublePage = entry.Preferences.CoverSoloInDoublePage,
+                        SmartCropMargins = entry.Preferences.SmartCropMargins,
                         TextNightMode = entry.Preferences.TextNightMode,
                         TextFontPercent = entry.Preferences.TextFontPercent,
-                        TextFontFamily = entry.Preferences.TextFontFamily
+                        TextFontFamily = entry.Preferences.TextFontFamily,
+                        TextTheme = entry.Preferences.GetEffectiveTextTheme(),
+                        TextLineSpacing = entry.Preferences.TextLineSpacing,
+                        TextHorizontalMargins = entry.Preferences.TextHorizontalMargins
                     });
+            }
+
+            if (backup.ReadingSessions is { Count: > 0 } sessions)
+            {
+                foreach (var session in sessions)
+                {
+                    if (session == null || string.IsNullOrWhiteSpace(session.Id) ||
+                        string.IsNullOrWhiteSpace(session.BookId) || session.ActiveSeconds <= 0)
+                        continue;
+                    if (db.Find<ReadingSession>(session.Id) != null) continue;
+                    db.Insert(new ReadingSession
+                    {
+                        Id = session.Id,
+                        BookId = session.BookId,
+                        StartedAtUtc = session.StartedAtUtc == default ? DateTime.UtcNow : session.StartedAtUtc,
+                        ActiveSeconds = session.ActiveSeconds,
+                        PagesRead = Math.Max(0, session.PagesRead),
+                        ProgressDelta = Math.Clamp(session.ProgressDelta, 0, 1)
+                    });
+                }
             }
         }).ConfigureAwait(false);
         return new BackupImportResult(added, merged);
+    }
+
+    public async Task<IReadOnlyList<BookBookmark>> GetAllBookBookmarksAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        return await conn.Table<BookBookmark>().ToListAsync().ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<EpubBookmark>> GetAllEpubBookmarksAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        return await conn.Table<EpubBookmark>().ToListAsync().ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<FragmentComment>> GetAllFragmentCommentsAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        return await conn.Table<FragmentComment>().ToListAsync().ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<TextHighlight>> GetAllTextHighlightsAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        return await conn.Table<TextHighlight>().ToListAsync().ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<PdfPageDrawing>> GetAllPdfDrawingsAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        return await conn.Table<PdfPageDrawing>().OrderBy(item => item.PageNumber).ToListAsync().ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<BookReaderPreferences>> GetAllReaderPreferencesAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        return await conn.Table<BookReaderPreferences>().ToListAsync().ConfigureAwait(false);
+    }
+
+    public async Task<string> GetJournalModeAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        return await conn.ExecuteScalarAsync<string>("PRAGMA journal_mode;").ConfigureAwait(false) ?? string.Empty;
     }
 
     public async Task DeleteBookAsync(string bookId, CancellationToken ct = default)
@@ -644,13 +725,17 @@ public sealed class LibraryDatabase : ILibraryDatabase
         ct.ThrowIfCancellationRequested();
 
         var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
-        await conn.ExecuteAsync("DELETE FROM BookBookmarks WHERE BookId = ?", bookId).ConfigureAwait(false);
-        await conn.ExecuteAsync("DELETE FROM EpubBookmarks WHERE BookId = ?", bookId).ConfigureAwait(false);
-        await conn.ExecuteAsync("DELETE FROM FragmentComments WHERE BookId = ?", bookId).ConfigureAwait(false);
-        await conn.ExecuteAsync("DELETE FROM TextHighlights WHERE BookId = ?", bookId).ConfigureAwait(false);
-        await conn.ExecuteAsync("DELETE FROM PdfPageDrawings WHERE BookId = ?", bookId).ConfigureAwait(false);
-        await conn.DeleteAsync<BookReaderPreferences>(bookId).ConfigureAwait(false);
-        await conn.DeleteAsync<BookItem>(bookId).ConfigureAwait(false);
+        await conn.RunInTransactionAsync(db =>
+        {
+            db.Execute("DELETE FROM BookBookmarks WHERE BookId = ?", bookId);
+            db.Execute("DELETE FROM EpubBookmarks WHERE BookId = ?", bookId);
+            db.Execute("DELETE FROM FragmentComments WHERE BookId = ?", bookId);
+            db.Execute("DELETE FROM TextHighlights WHERE BookId = ?", bookId);
+            db.Execute("DELETE FROM PdfPageDrawings WHERE BookId = ?", bookId);
+            db.Execute("DELETE FROM ReadingSessions WHERE BookId = ?", bookId);
+            db.Delete<BookReaderPreferences>(bookId);
+            db.Delete<BookItem>(bookId);
+        }).ConfigureAwait(false);
     }
 
     public async Task<BookItem?> GetBookByIdAsync(string bookId, CancellationToken ct = default)
@@ -692,6 +777,41 @@ public sealed class LibraryDatabase : ILibraryDatabase
         var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
         await conn.ExecuteAsync("UPDATE Books SET Tags = ?, TagsEditedManually = ? WHERE Id = ?",
             tags, editedManually, bookId).ConfigureAwait(false);
+    }
+
+    public async Task SetFavoriteAsync(string bookId, bool isFavorite, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        await conn.ExecuteAsync("UPDATE Books SET IsFavorite = ? WHERE Id = ?", isFavorite, bookId).ConfigureAwait(false);
+    }
+
+    public async Task UpdateShelfAsync(string bookId, string? shelf, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        await conn.ExecuteAsync("UPDATE Books SET Shelf = ? WHERE Id = ?", shelf, bookId).ConfigureAwait(false);
+    }
+
+    public async Task SaveReadingSessionAsync(ReadingSession session, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ct.ThrowIfCancellationRequested();
+        if (session.ActiveSeconds <= 0 || string.IsNullOrWhiteSpace(session.BookId)) return;
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        await conn.InsertOrReplaceAsync(session).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<ReadingSession>> GetReadingSessionsAsync(string? bookId = null, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
+        var query = conn.Table<ReadingSession>();
+        if (!string.IsNullOrWhiteSpace(bookId))
+        {
+            query = query.Where(s => s.BookId == bookId);
+        }
+        return await query.OrderByDescending(s => s.StartedAtUtc).ToListAsync().ConfigureAwait(false);
     }
 
     public async Task UpdateDocumentMetadataAsync(string bookId, DocumentMetadataEdit metadata, CancellationToken ct = default)
@@ -764,28 +884,54 @@ public sealed class LibraryDatabase : ILibraryDatabase
             }
 
             var connection = new SQLiteAsyncConnection(_databasePath, DbFlags);
-            await connection.CreateTableAsync<BookItem>().ConfigureAwait(false);
-            var bookColumns = await connection.GetTableInfoAsync("Books").ConfigureAwait(false);
-            if (!bookColumns.Any(c => c.Name == nameof(BookItem.PdfTextOffset)))
-                await connection.ExecuteAsync("ALTER TABLE Books ADD COLUMN PdfTextOffset INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
-            if (!bookColumns.Any(c => c.Name == nameof(BookItem.PdfScrollFraction)))
-                await connection.ExecuteAsync("ALTER TABLE Books ADD COLUMN PdfScrollFraction REAL NOT NULL DEFAULT 0").ConfigureAwait(false);
-            await connection.CreateTableAsync<BookBookmark>().ConfigureAwait(false);
-            await connection.CreateTableAsync<EpubBookmark>().ConfigureAwait(false);
-            await connection.CreateTableAsync<FragmentComment>().ConfigureAwait(false);
-            await connection.CreateTableAsync<TextHighlight>().ConfigureAwait(false);
-            await connection.CreateTableAsync<PdfPageDrawing>().ConfigureAwait(false);
-            await connection.CreateTableAsync<BookReaderPreferences>().ConfigureAwait(false);
-            // SQLite-net does not add fields to an existing table when its model grows.
-            var preferenceColumns = await connection.GetTableInfoAsync("BookReaderPreferences").ConfigureAwait(false);
-            if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.TextNightMode)))
-                await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN TextNightMode INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
-            if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.TextFontPercent)))
-                await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN TextFontPercent INTEGER NOT NULL DEFAULT 100").ConfigureAwait(false);
-            if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.TextFontFamily)))
-                await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN TextFontFamily INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
-            _connection = connection;
-            return _connection;
+            try
+            {
+                await connection.EnableWriteAheadLoggingAsync().ConfigureAwait(false);
+                await connection.ExecuteScalarAsync<int>("PRAGMA busy_timeout=5000;").ConfigureAwait(false);
+                await connection.ExecuteAsync("PRAGMA synchronous=NORMAL;").ConfigureAwait(false);
+                await connection.CreateTableAsync<BookItem>().ConfigureAwait(false);
+                var bookColumns = await connection.GetTableInfoAsync("Books").ConfigureAwait(false);
+                if (!bookColumns.Any(c => c.Name == nameof(BookItem.PdfTextOffset)))
+                    await connection.ExecuteAsync("ALTER TABLE Books ADD COLUMN PdfTextOffset INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
+                if (!bookColumns.Any(c => c.Name == nameof(BookItem.PdfScrollFraction)))
+                    await connection.ExecuteAsync("ALTER TABLE Books ADD COLUMN PdfScrollFraction REAL NOT NULL DEFAULT 0").ConfigureAwait(false);
+                if (!bookColumns.Any(c => c.Name == nameof(BookItem.IsFavorite)))
+                    await connection.ExecuteAsync("ALTER TABLE Books ADD COLUMN IsFavorite INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
+                if (!bookColumns.Any(c => c.Name == nameof(BookItem.Shelf)))
+                    await connection.ExecuteAsync("ALTER TABLE Books ADD COLUMN Shelf TEXT").ConfigureAwait(false);
+                await connection.CreateTableAsync<BookBookmark>().ConfigureAwait(false);
+                await connection.CreateTableAsync<EpubBookmark>().ConfigureAwait(false);
+                await connection.CreateTableAsync<FragmentComment>().ConfigureAwait(false);
+                await connection.CreateTableAsync<TextHighlight>().ConfigureAwait(false);
+                await connection.CreateTableAsync<PdfPageDrawing>().ConfigureAwait(false);
+                await connection.CreateTableAsync<ReadingSession>().ConfigureAwait(false);
+                await connection.CreateTableAsync<BookReaderPreferences>().ConfigureAwait(false);
+                // SQLite-net does not add fields to an existing table when its model grows.
+                var preferenceColumns = await connection.GetTableInfoAsync("BookReaderPreferences").ConfigureAwait(false);
+                if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.TextNightMode)))
+                    await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN TextNightMode INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
+                if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.TextFontPercent)))
+                    await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN TextFontPercent INTEGER NOT NULL DEFAULT 100").ConfigureAwait(false);
+                if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.TextFontFamily)))
+                    await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN TextFontFamily INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
+                if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.TextTheme)))
+                    await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN TextTheme INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
+                if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.TextLineSpacing)))
+                    await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN TextLineSpacing INTEGER NOT NULL DEFAULT 1").ConfigureAwait(false);
+                if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.TextHorizontalMargins)))
+                    await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN TextHorizontalMargins INTEGER NOT NULL DEFAULT 1").ConfigureAwait(false);
+                if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.CoverSoloInDoublePage)))
+                    await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN CoverSoloInDoublePage INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
+                if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.SmartCropMargins)))
+                    await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN SmartCropMargins INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
+                _connection = connection;
+                return _connection;
+            }
+            catch
+            {
+                await connection.CloseAsync().ConfigureAwait(false);
+                throw;
+            }
         }
         finally
         {

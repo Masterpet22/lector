@@ -15,6 +15,8 @@ public sealed partial class LibraryDisplayItem : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSingleBook))]
+    [NotifyPropertyChangedFor(nameof(IsCompleted))]
+    [NotifyPropertyChangedFor(nameof(ShowCoverProgressBar))]
     [NotifyPropertyChangedFor(nameof(DisplayTitle))]
     [NotifyPropertyChangedFor(nameof(TitleNumber))]
     [NotifyPropertyChangedFor(nameof(HasTitleNumber))]
@@ -86,16 +88,35 @@ public sealed partial class LibraryDisplayItem : ObservableObject
     public partial string SubtitleText { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCompleted))]
+    [NotifyPropertyChangedFor(nameof(ShowCoverProgressBar))]
     public partial double Progress { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCompleted))]
+    [NotifyPropertyChangedFor(nameof(ShowCoverProgressBar))]
     public partial bool HasKnownPageCount { get; set; }
+
+    public bool IsCompleted => IsSingleBook && HasKnownPageCount && Progress >= 0.999;
+    public bool ShowCoverProgressBar => IsSingleBook && HasKnownPageCount && Progress > 0.001 && !IsCompleted;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasTags))]
     public partial string? TagsText { get; set; }
 
     public bool HasTags => !string.IsNullOrWhiteSpace(TagsText);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FavoriteMark))]
+    public partial bool IsFavorite { get; set; }
+
+    public string FavoriteMark => IsFavorite ? "★" : "☆";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasShelf))]
+    public partial string? ShelfText { get; set; }
+
+    public bool HasShelf => !string.IsNullOrWhiteSpace(ShelfText);
 
     [ObservableProperty]
     public partial bool HasCoverError { get; set; }
@@ -167,6 +188,8 @@ public sealed partial class LibraryDisplayItem : ObservableObject
         Progress = other.Progress;
         HasKnownPageCount = other.HasKnownPageCount;
         TagsText = other.TagsText;
+        IsFavorite = other.IsFavorite;
+        ShelfText = other.ShelfText;
         HasCoverError = other.HasCoverError;
         CoverStateText = other.CoverStateText;
         Cover1 = other.Cover1;
@@ -195,6 +218,8 @@ public sealed partial class LibraryDisplayItem : ObservableObject
             Progress = LibraryBrowseService.GetProgress(book),
             HasKnownPageCount = book.TotalPages > 0,
             TagsText = tagsText,
+            IsFavorite = book.IsFavorite,
+            ShelfText = string.IsNullOrWhiteSpace(book.Shelf) ? null : book.Shelf,
             Cover1 = book.CoverThumbnailPath,
             HasCoverError = needsLocation || !string.IsNullOrWhiteSpace(book.CoverError),
             CoverStateText = needsLocation

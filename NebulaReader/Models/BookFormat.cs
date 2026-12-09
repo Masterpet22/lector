@@ -9,7 +9,9 @@ public enum BookFormat
     Cbz = 1,
     Cbr = 2,
     Pdf = 3,
-    Epub = 4
+    Epub = 4,
+    Cb7 = 5,
+    Cbt = 6
 }
 
 /// <summary>

@@ -3,9 +3,9 @@ namespace NebulaReader.Views;
 /// <summary>Common reader controls used by reflowed PDF and EPUB pages.</summary>
 internal static class TextReaderChrome
 {
-    private static readonly Color Background = Color.FromArgb("#E60D0B18");
-    private static readonly Color Surface = Color.FromArgb("#1C1830");
-    private static readonly Color BorderColor = Color.FromArgb("#2A2346");
+    private static Color Background => NebulaTheme.HudOverlay;
+    private static Color Surface => NebulaTheme.Surface2;
+    private static Color BorderColor => NebulaTheme.SubtleBorder;
 
     public static Button Icon(string image, string description)
     {
@@ -97,8 +97,8 @@ internal static class TextReaderChrome
         string disabledDescription)
     {
         var desc = selected ? enabledDescription : disabledDescription;
-        button.BackgroundColor = selected ? Color.FromArgb("#62358B") : Surface;
-        button.BorderColor = selected ? Color.FromArgb("#C084FC") : BorderColor;
+        button.BackgroundColor = selected ? NebulaTheme.SelectedButtonSurface : Surface;
+        button.BorderColor = selected ? NebulaTheme.SelectedBorder : BorderColor;
         SemanticProperties.SetDescription(button, desc);
         ToolTipProperties.SetText(button, desc);
     }

@@ -94,4 +94,34 @@ public partial class FilePickerService
         ReleasePickerComProxies();
         return true;
     }
+
+    private async partial Task<bool> SaveTextDocumentPlatformAsync(string content, string suggestedName, string extension, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var isTxt = string.Equals(extension, ".txt", StringComparison.OrdinalIgnoreCase);
+        var picker = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+            SuggestedFileName = suggestedName
+        };
+        if (isTxt)
+            picker.FileTypeChoices.Add("Texto plano (.txt)", [".txt"]);
+        else
+            picker.FileTypeChoices.Add("Markdown (.md)", [".md"]);
+        var window = Application.Current?.Windows.FirstOrDefault()?.Handler?.PlatformView as Microsoft.UI.Xaml.Window;
+        if (window != null)
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
+        var file = await picker.PickSaveFileAsync().AsTask(ct);
+        if (file == null)
+        {
+            picker = null;
+            ReleasePickerComProxies();
+            return false;
+        }
+        await Windows.Storage.FileIO.WriteTextAsync(file, content, Windows.Storage.Streams.UnicodeEncoding.Utf8).AsTask(ct);
+        file = null;
+        picker = null;
+        ReleasePickerComProxies();
+        return true;
+    }
 }

@@ -10,4 +10,6 @@ public interface IFilePickerService
     Task<IReadOnlyList<string>> EnumerateBookFilesAsync(string folderPathOrUri, CancellationToken ct = default);
     Task<Stream?> PickBackupAsync(CancellationToken ct = default);
     Task<bool> SaveBackupAsync(Stream source, string suggestedName, CancellationToken ct = default);
+    Task<bool> SaveTextDocumentAsync(string content, string suggestedName, string extension = ".md", CancellationToken ct = default) =>
+        Task.FromResult(false);
 }

@@ -96,8 +96,7 @@ public sealed class Phase6DialogTests
         var nebulaDir = Path.Combine(root, "NebulaReader");
         var allowedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            Path.Combine(nebulaDir, "Views", "NebulaDialog.cs"),
-            Path.Combine(nebulaDir, "Views", "LibraryPage.xaml.cs")
+            Path.Combine(nebulaDir, "Views", "NebulaDialog.cs")
         };
 
         var violations = new List<string>();

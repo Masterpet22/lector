@@ -6,6 +6,7 @@ using UglyToad.PdfPig.DocumentLayoutAnalysis.PageSegmenter;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.ReadingOrderDetector;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.WordExtractor;
 using UglyToad.PdfPig.Content;
+using UglyToad.PdfPig.Outline;
 using UglyToad.PdfPig.Tokens;
 using SkiaSharp;
 
@@ -20,6 +21,13 @@ public sealed record PdfTextElement(string Text, double Left, double Bottom, dou
     IReadOnlyList<PdfTextLineElement>? Lines = null);
 public sealed record PdfImageElement(byte[] Data, double Left, double Bottom, double Right, double Top,
     string MimeType = "image/png");
+public sealed record PdfOutlineItem(string Title, int PageNumber, int Level)
+{
+    public string PageLabel => $"Pág. {PageNumber}";
+    public int IndentPx => Math.Min(Math.Max(0, Level), 5) * 14;
+    public string IndentedTitle => Level <= 0 ? Title : $"{new string(' ', Math.Min(Level, 5) * 3)}↳ {Title}";
+}
+
 public sealed record PdfTextPage(int Number, double Width, double Height,
     IReadOnlyList<PdfTextElement> Text, IReadOnlyList<PdfImageElement> Images,
     IReadOnlyList<PdfDocumentLink>? Links = null)
@@ -78,6 +86,67 @@ public sealed class PdfTextExtractor : IDisposable
         var path = pathOrUri.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
             ? new Uri(pathOrUri).LocalPath : pathOrUri;
         return new PdfTextExtractor(File.OpenRead(path), null);
+    }
+
+    public IReadOnlyList<PdfOutlineItem> ExtractOutline()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var items = new List<PdfOutlineItem>();
+        try
+        {
+            if (!_document.TryGetBookmarks(out var bookmarks) || bookmarks?.Roots == null)
+            {
+                return items;
+            }
+
+            void Visit(BookmarkNode node, int level)
+            {
+                if (level > 16) return;
+                if (node is DocumentBookmarkNode docNode &&
+                    !string.IsNullOrWhiteSpace(docNode.Title) &&
+                    docNode.PageNumber >= 1 &&
+                    docNode.PageNumber <= PageCount)
+                {
+                    items.Add(new PdfOutlineItem(docNode.Title.Trim(), docNode.PageNumber, level));
+                }
+
+                if (node.Children != null)
+                {
+                    foreach (var child in node.Children)
+                    {
+                        Visit(child, level + 1);
+                    }
+                }
+            }
+
+            foreach (var root in bookmarks.Roots)
+            {
+                Visit(root, 0);
+            }
+        }
+        catch
+        {
+            // Un esquema PDF malformado no debe impedir abrir ni leer el documento.
+        }
+        return items;
+    }
+
+    public static async Task<IReadOnlyList<PdfOutlineItem>> ExtractOutlineAsync(string pathOrUri, CancellationToken ct = default)
+    {
+        try
+        {
+            using var extractor = await OpenAsync(pathOrUri, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return await Task.Run(extractor.ExtractOutline, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return Array.Empty<PdfOutlineItem>();
+        }
     }
 
     public PdfTextPage ExtractPage(int pageNumber, bool includeImages = true)

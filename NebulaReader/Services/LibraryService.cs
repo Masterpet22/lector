@@ -19,8 +19,18 @@ public class LibraryService : ILibraryService
     private readonly ConcurrentDictionary<string, byte> _queuedBookIds = new(StringComparer.Ordinal);
     private readonly WeakEventManager _bookUpdatedWeakEvent = new();
     private readonly WeakEventManager _coverCountWeakEvent = new();
+    private long _catalogRevision;
 
     public int PendingCoverCount => _queuedBookIds.Count;
+    public long CatalogRevision => Volatile.Read(ref _catalogRevision);
+
+    public void NotifyCatalogChanged() => Interlocked.Increment(ref _catalogRevision);
+
+    public Task<BookItem?> GetBookByIdAsync(string bookId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bookId);
+        return _database.GetBookByIdAsync(bookId, ct);
+    }
 
     public event EventHandler<int>? PendingCoverCountChanged
     {
@@ -92,6 +102,7 @@ public class LibraryService : ILibraryService
         };
 
         await _database.SaveBookAsync(item, ct).ConfigureAwait(false);
+        NotifyCatalogChanged();
         QueueBackgroundCoverGeneration(item);
         return item;
     }
@@ -117,10 +128,46 @@ public class LibraryService : ILibraryService
         return await FolderImportRunner.RunAsync(files, async (file, token) =>
         {
             if (await _database.GetBookByPathAsync(file, token).ConfigureAwait(false) != null) return false;
-            // Un archivo roto no debe convertirse en una entrada de la biblioteca.
+            // Valida, genera portada y huella en una sola apertura del archivo sin reabrirlo múltiples veces.
             using var source = await _bookSourceFactory.CreateAsync(file, token).ConfigureAwait(false);
             if (source.PageCount <= 0) throw new InvalidDataException("El documento no contiene páginas legibles.");
-            await ImportFileAsync(file, token).ConfigureAwait(false);
+
+            var format = ResolveFormatFromSource(source, file);
+            var item = new BookItem
+            {
+                Title = ResolveDisplayTitle(file),
+                FilePath = file,
+                Format = format,
+                TotalPages = source.PageCount
+            };
+
+            try
+            {
+                var (thumbPath, pageCount) = await _coverThumbnailService
+                    .GenerateCoverFromSourceAsync(item.Id, source, token)
+                    .ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(thumbPath))
+                    item.CoverThumbnailPath = thumbPath;
+                if (pageCount > 0)
+                    item.TotalPages = pageCount;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Trace.TraceWarning("Portada diferida durante importación de {0}: {1}", file, ex.Message);
+            }
+
+            try
+            {
+                item.ContentFingerprint = await FingerprintAsync(source, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Trace.TraceWarning("Huella diferida durante importación de {0}: {1}", file, ex.Message);
+            }
+
+            await _database.SaveBookAsync(item, token).ConfigureAwait(false);
+            NotifyCatalogChanged();
+            QueueBackgroundCoverGeneration(item);
             return true;
         }, () => PendingCoverCount, progress, ct).ConfigureAwait(false);
     }
@@ -142,6 +189,7 @@ public class LibraryService : ILibraryService
         ct.ThrowIfCancellationRequested();
         await Task.Run(_coverThumbnailService.ClearCache, ct).ConfigureAwait(false);
         await _database.ClearCoverCacheReferencesAsync(ct).ConfigureAwait(false);
+        NotifyCatalogChanged();
     }
 
     public Task<IReadOnlyList<int>> GetBookmarkedPagesAsync(string bookId, CancellationToken ct = default) =>
@@ -159,7 +207,11 @@ public class LibraryService : ILibraryService
     public Task DeleteReaderPreferencesAsync(string bookId, CancellationToken ct = default) =>
         _database.DeleteReaderPreferencesAsync(bookId, ct);
 
-    public Task RemoveBookAsync(string bookId, CancellationToken ct = default) => _database.DeleteBookAsync(bookId, ct);
+    public async Task RemoveBookAsync(string bookId, CancellationToken ct = default)
+    {
+        await _database.DeleteBookAsync(bookId, ct).ConfigureAwait(false);
+        NotifyCatalogChanged();
+    }
 
     public async Task<BookItem> SetReadingStatusAsync(string bookId, ReadingStatus status, CancellationToken ct = default)
     {
@@ -207,6 +259,31 @@ public class LibraryService : ILibraryService
         await _database.UpdateTagsAsync(bookId, normalized, editedManually: true, ct).ConfigureAwait(false);
         return await RequireBookAsync(bookId, ct).ConfigureAwait(false);
     }
+
+    public async Task<BookItem> SetFavoriteAsync(string bookId, bool isFavorite, CancellationToken ct = default)
+    {
+        await RequireBookAsync(bookId, ct).ConfigureAwait(false);
+        await _database.SetFavoriteAsync(bookId, isFavorite, ct).ConfigureAwait(false);
+        NotifyCatalogChanged();
+        return await RequireBookAsync(bookId, ct).ConfigureAwait(false);
+    }
+
+    public async Task<BookItem> UpdateShelfAsync(string bookId, string? shelf, CancellationToken ct = default)
+    {
+        var normalized = LibraryBrowseService.NormalizeShelves(string.IsNullOrWhiteSpace(shelf) ? null : [shelf]);
+        if (normalized?.Length > 500)
+            throw new ArgumentException("Las estanterías no pueden superar los 500 caracteres.", nameof(shelf));
+        await RequireBookAsync(bookId, ct).ConfigureAwait(false);
+        await _database.UpdateShelfAsync(bookId, normalized, ct).ConfigureAwait(false);
+        NotifyCatalogChanged();
+        return await RequireBookAsync(bookId, ct).ConfigureAwait(false);
+    }
+
+    public Task RecordReadingSessionAsync(ReadingSession session, CancellationToken ct = default) =>
+        _database.SaveReadingSessionAsync(session, ct);
+
+    public Task<IReadOnlyList<ReadingSession>> GetReadingSessionsAsync(string? bookId = null, CancellationToken ct = default) =>
+        _database.GetReadingSessionsAsync(bookId, ct);
 
     public async Task<BookItem> EditDocumentMetadataAsync(string bookId, DocumentMetadataEdit metadata, CancellationToken ct = default)
     {
@@ -267,9 +344,18 @@ public class LibraryService : ILibraryService
         if (format != book.Format || source.PageCount <= 0 ||
             (book.TotalPages > 0 && book.TotalPages != source.PageCount))
             throw new InvalidOperationException("El documento elegido no coincide en formato y número de páginas con el original.");
-        if (!string.IsNullOrWhiteSpace(book.ContentFingerprint) &&
-            !string.Equals(book.ContentFingerprint, await FingerprintAsync(source, ct).ConfigureAwait(false), StringComparison.Ordinal))
-            throw new InvalidOperationException("La primera página del archivo elegido no coincide con el documento original.");
+        if (!string.IsNullOrWhiteSpace(book.ContentFingerprint))
+        {
+            var newFp = await FingerprintAsync(source, ct).ConfigureAwait(false);
+            var matches = string.Equals(book.ContentFingerprint, newFp, StringComparison.Ordinal);
+            if (!matches && source is EpubBookSource legacyEpub)
+            {
+                var legacyFp = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(legacyEpub.BuildChapterHtml(0))));
+                matches = string.Equals(book.ContentFingerprint, legacyFp, StringComparison.Ordinal);
+            }
+            if (!matches)
+                throw new InvalidOperationException("La primera página del archivo elegido no coincide con el documento original.");
+        }
         await _database.RelocateBookAsync(bookId, newPath, ct).ConfigureAwait(false);
         var updated = await RequireBookAsync(bookId, ct).ConfigureAwait(false);
         if (!_queuedBookIds.ContainsKey(bookId))
@@ -288,23 +374,81 @@ public class LibraryService : ILibraryService
         QueueBackgroundCoverGeneration(book);
     }
 
-    public async Task<BookAccessState> CheckAccessAsync(BookItem book, CancellationToken ct = default)
+    public Task<BookAccessState> CheckAccessAsync(BookItem book, CancellationToken ct = default)
     {
         if (book.FilePath.StartsWith("backup://", StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult(BookAccessState.Missing);
+        return Task.Run(() => ProbeFileAccess(book.FilePath, ct), ct);
+    }
+
+    /// <summary>
+    /// Sonda ligera de existencia y permisos sin parsear el archivo completo (evita abrir ZIP/RAR/PDF/EPUB dos veces).
+    /// </summary>
+    private static BookAccessState ProbeFileAccess(string filePathOrUri, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(filePathOrUri))
             return BookAccessState.Missing;
+
         try
         {
-            using var source = await _bookSourceFactory.CreateAsync(book.FilePath, ct).ConfigureAwait(false);
-            return source.PageCount > 0 ? BookAccessState.Available : BookAccessState.Damaged;
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return BookAccessState.Missing; }
-        catch (UnauthorizedAccessException) { return BookAccessState.PermissionDenied; }
+            if (filePathOrUri.StartsWith("content://", StringComparison.OrdinalIgnoreCase))
+            {
 #if ANDROID
-        catch (Java.Lang.SecurityException) { return BookAccessState.PermissionDenied; }
-        catch (Java.IO.FileNotFoundException) { return BookAccessState.Missing; }
+                var uri = Android.Net.Uri.Parse(filePathOrUri);
+                if (uri == null) return BookAccessState.Missing;
+                var resolver = Android.App.Application.Context.ContentResolver;
+                if (resolver == null) return BookAccessState.Missing;
+                using var pfd = resolver.OpenFileDescriptor(uri, "r");
+                if (pfd == null) return BookAccessState.Missing;
+                return pfd.StatSize == 0 ? BookAccessState.Damaged : BookAccessState.Available;
+#else
+                return BookAccessState.Missing;
 #endif
-        catch (Exception ex) when (ex is not OperationCanceledException) { return BookAccessState.Damaged; }
+            }
+
+            var localPath = filePathOrUri.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
+                ? new Uri(filePathOrUri).LocalPath
+                : filePathOrUri;
+
+            if (!File.Exists(localPath))
+                return BookAccessState.Missing;
+
+            using var stream = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            return stream.Length > 0 ? BookAccessState.Available : BookAccessState.Damaged;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return BookAccessState.Missing;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return BookAccessState.PermissionDenied;
+        }
+#if ANDROID
+        catch (Java.Lang.SecurityException)
+        {
+            return BookAccessState.PermissionDenied;
+        }
+        catch (Java.IO.FileNotFoundException)
+        {
+            return BookAccessState.Missing;
+        }
+#endif
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return BookAccessState.Damaged;
+        }
     }
+
+    private BookFormat ResolveFormatFromSource(IBookSource source, string filePathOrUri) => source switch
+    {
+        CbzBookSource => BookFormat.Cbz,
+        CbrBookSource => BookFormat.Cbr,
+        EpubBookSource => BookFormat.Epub,
+        PdfBookSource => BookFormat.Pdf,
+        _ => _bookSourceFactory.DetectFormat([], filePathOrUri)
+    };
 
     private async Task<BookItem> RequireBookAsync(string bookId, CancellationToken ct) =>
         await _database.GetBookByIdAsync(bookId, ct).ConfigureAwait(false)
@@ -321,7 +465,10 @@ public class LibraryService : ILibraryService
         if (source is EpubBookSource epub)
         {
             ct.ThrowIfCancellationRequested();
-            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(epub.BuildChapterHtml(0))));
+            // Evita construir HTML con imágenes base64 solo para calcular la huella digital del primer capítulo.
+            var text = epub.ReadChapterText(0);
+            var payload = !string.IsNullOrEmpty(text) ? text : epub.BuildChapterHtml(0);
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
         }
         await using var page = await source.GetPageStreamAsync(0, ct).ConfigureAwait(false);
         var hash = await SHA256.HashDataAsync(page, ct).ConfigureAwait(false);
@@ -354,24 +501,43 @@ public class LibraryService : ILibraryService
                 if (AppLifetime.IsShuttingDown) return;
                 var changed = false;
 
-                if (_coverThumbnailService.NeedsRefresh(book.Id, book.CoverThumbnailPath)
-                    || book.TotalPages <= 0)
-                {
-                    var (thumbnailPath, pageCount) = await _coverThumbnailService
-                        .GenerateCoverAsync(book.Id, book.FilePath)
-                        .ConfigureAwait(false);
+                var needsCover = _coverThumbnailService.NeedsRefresh(book.Id, book.CoverThumbnailPath)
+                    || book.TotalPages <= 0;
+                var needsFingerprint = string.IsNullOrWhiteSpace(book.ContentFingerprint);
 
-                    if (!string.IsNullOrWhiteSpace(thumbnailPath) &&
-                        !string.Equals(book.CoverThumbnailPath, thumbnailPath, StringComparison.Ordinal))
+                // Reutiliza una sola apertura de IBookSource para portada y huella digital.
+                if (needsCover || needsFingerprint)
+                {
+                    using var source = await _bookSourceFactory.CreateAsync(book.FilePath).ConfigureAwait(false);
+
+                    if (needsCover)
                     {
-                        book.CoverThumbnailPath = thumbnailPath;
-                        changed = true;
+                        var (thumbnailPath, pageCount) = await _coverThumbnailService
+                            .GenerateCoverFromSourceAsync(book.Id, source)
+                            .ConfigureAwait(false);
+
+                        if (!string.IsNullOrWhiteSpace(thumbnailPath) &&
+                            !string.Equals(book.CoverThumbnailPath, thumbnailPath, StringComparison.Ordinal))
+                        {
+                            book.CoverThumbnailPath = thumbnailPath;
+                            changed = true;
+                        }
+
+                        if (pageCount > 0 && book.TotalPages != pageCount)
+                        {
+                            book.TotalPages = pageCount;
+                            changed = true;
+                        }
                     }
 
-                    if (pageCount > 0 && book.TotalPages != pageCount)
+                    if (AppLifetime.IsShuttingDown) return;
+
+                    if (needsFingerprint && (book.TotalPages > 0 || source.PageCount > 0))
                     {
-                        book.TotalPages = pageCount;
-                        changed = true;
+                        var fingerprint = await FingerprintAsync(source, CancellationToken.None).ConfigureAwait(false);
+                        if (AppLifetime.IsShuttingDown) return;
+                        await _database.UpdateFingerprintAsync(book.Id, fingerprint, book.FilePath).ConfigureAwait(false);
+                        book.ContentFingerprint = fingerprint;
                     }
                 }
 
@@ -419,17 +585,6 @@ public class LibraryService : ILibraryService
                     book.MetadataExtracted = true;
                     book.DetailedMetadataExtracted = true;
                     changed = true;
-                }
-
-                if (AppLifetime.IsShuttingDown) return;
-
-                if (book.TotalPages > 0 && string.IsNullOrWhiteSpace(book.ContentFingerprint))
-                {
-                    using var source = await _bookSourceFactory.CreateAsync(book.FilePath).ConfigureAwait(false);
-                    var fingerprint = await FingerprintAsync(source, CancellationToken.None).ConfigureAwait(false);
-                    if (AppLifetime.IsShuttingDown) return;
-                    await _database.UpdateFingerprintAsync(book.Id, fingerprint, book.FilePath).ConfigureAwait(false);
-                    book.ContentFingerprint = fingerprint;
                 }
 
                 if (AppLifetime.IsShuttingDown) return;

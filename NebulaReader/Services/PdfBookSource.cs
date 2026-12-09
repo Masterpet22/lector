@@ -11,7 +11,7 @@ public sealed partial class PdfBookSource : ISkiaBookSource
     private const int ThumbnailWidthPx = 300;
     private const int AspectRatioBatchSize = 8;
     private bool _disposed;
-    private int _activeRenderWaiters;
+    private readonly AsyncRenderPriorityGate _renderPriorityGate = new();
     private double _cachedDensity;
 
     public string Title { get; }

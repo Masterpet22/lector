@@ -13,5 +13,10 @@ public interface ICoverThumbnailService
         string bookId,
         string filePathOrUri,
         CancellationToken ct = default);
+    Task<(string? ThumbnailPath, int PageCount)> GenerateCoverFromSourceAsync(
+        string bookId,
+        IBookSource source,
+        CancellationToken ct = default) =>
+        Task.FromResult<(string?, int)>((null, source.PageCount));
 }
 

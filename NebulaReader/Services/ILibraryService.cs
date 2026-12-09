@@ -10,8 +10,11 @@ public interface ILibraryService
     event EventHandler<BookItem>? BookUpdated;
     event EventHandler<int>? PendingCoverCountChanged;
     int PendingCoverCount { get; }
+    long CatalogRevision => 0;
 
     Task<IReadOnlyList<BookItem>> GetBooksAsync(CancellationToken ct = default);
+    Task<BookItem?> GetBookByIdAsync(string bookId, CancellationToken ct = default) => Task.FromResult<BookItem?>(null);
+    void NotifyCatalogChanged() { }
     Task<BookItem> ImportFileAsync(string filePath, CancellationToken ct = default);
     Task<FolderImportResult> ImportFolderAsync(string folderPath, IProgress<FolderImportProgress>? progress = null, CancellationToken ct = default);
     Task<FolderImportResult> RetryImportFailuresAsync(IReadOnlyList<string> files, IProgress<FolderImportProgress>? progress = null, CancellationToken ct = default);
@@ -28,6 +31,13 @@ public interface ILibraryService
     Task<BookItem> EditDetailsAsync(string bookId, string title, string? series, CancellationToken ct = default);
     Task UpdateSeriesAsync(IReadOnlyCollection<string> bookIds, string? series, CancellationToken ct = default);
     Task<BookItem> EditTagsAsync(string bookId, string? tags, CancellationToken ct = default);
+    Task<BookItem> SetFavoriteAsync(string bookId, bool isFavorite, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+    Task<BookItem> UpdateShelfAsync(string bookId, string? shelf, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+    Task RecordReadingSessionAsync(ReadingSession session, CancellationToken ct = default) => Task.CompletedTask;
+    Task<IReadOnlyList<ReadingSession>> GetReadingSessionsAsync(string? bookId = null, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<ReadingSession>>(Array.Empty<ReadingSession>());
     Task<BookItem> EditDocumentMetadataAsync(string bookId, DocumentMetadataEdit metadata, CancellationToken ct = default);
     Task<BookItem> ApplyOnlineMetadataAsync(string bookId, string title, string? series,
         string? tags, OnlineTagSuggestion suggestion, CancellationToken ct = default);

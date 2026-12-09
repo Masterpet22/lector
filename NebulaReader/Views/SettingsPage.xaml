@@ -12,29 +12,43 @@
              BackgroundColor="{StaticResource BgCanvas}"
              Title="{Binding Title}">
 
-    <Grid>
-    <ScrollView>
+    <Grid RowDefinitions="Auto,*">
+    <VerticalStackLayout Grid.Row="0" Spacing="0" BackgroundColor="{StaticResource Surface1}">
+        <Grid x:Name="SettingsHeaderBar" Padding="16,10">
+            <Grid x:Name="SettingsHeaderContent" ColumnDefinitions="Auto,*" ColumnSpacing="12"
+                  HorizontalOptions="Center">
+                <Button ImageSource="nebula_back.png"
+                        Style="{StaticResource NebulaIconButton}"
+                        SemanticProperties.Description="Volver a la biblioteca"
+                        ToolTipProperties.Text="Volver"
+                        Command="{Binding GoBackCommand}" />
+                <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
+                    <Label Text="PREFERENCIAS" Style="{StaticResource EyebrowLabel}" />
+                    <Label Text="Configuración" Style="{StaticResource SectionTitleLabel}" FontSize="22" />
+                </VerticalStackLayout>
+            </Grid>
+        </Grid>
+        <BoxView HeightRequest="1" BackgroundColor="{StaticResource SubtleBorder}" />
+    </VerticalStackLayout>
+
+    <ScrollView Grid.Row="1">
         <VerticalStackLayout x:Name="SettingsContainer"
                              Padding="20"
                              Spacing="18"
                              HorizontalOptions="Center">
 
-            <VerticalStackLayout Spacing="4" Margin="2,4,2,8">
-                <Label Text="PREFERENCIAS" Style="{StaticResource EyebrowLabel}" />
-                <Label Text="Configuración" Style="{StaticResource SectionTitleLabel}" FontSize="26" />
-                <Label Text="Valores generales para libros sin ajustes propios."
-                       TextColor="{StaticResource TextSecondary}"
-                       FontSize="13" LineBreakMode="WordWrap" />
-            </VerticalStackLayout>
+            <Label Text="Valores generales para libros sin ajustes propios."
+                   TextColor="{StaticResource TextSecondary}"
+                   FontSize="13" LineBreakMode="WordWrap" Margin="2,0,2,2" />
 
             <Border Style="{StaticResource SectionPanel}" StrokeShape="RoundRectangle 20" Padding="20"
                     IsVisible="{Binding CanRegisterFileAssociations}">
                 <VerticalStackLayout Spacing="12">
                     <Label Text="ABRIR DOCUMENTOS" TextColor="{StaticResource NeonPurpleBright}"
                            FontFamily="OpenSansSemibold" FontSize="12" CharacterSpacing="1.4" />
-                    <Label Text="Ofrece Nebula Reader para abrir CBZ, CBR, PDF y EPUB. Después elige los formatos en Aplicaciones predeterminadas de Windows."
+                    <Label Text="Ofrece Nebula Reader para abrir CBZ, CBR, CB7, CBT, PDF y EPUB. Después elige los formatos en Aplicaciones predeterminadas de Windows."
                            TextColor="{StaticResource TextSecondary}" FontSize="13" LineBreakMode="WordWrap" />
-                    <Button Text="Registrar CBZ, CBR, PDF y EPUB" Clicked="OnRegisterFileAssociationsClicked" />
+                    <Button Text="Registrar CBZ, CBR, CB7, CBT, PDF y EPUB" Clicked="OnRegisterFileAssociationsClicked" />
                     <Label Text="Conserva la aplicación en esta carpeta después del registro."
                            TextColor="{StaticResource TextMuted}" FontSize="11" LineBreakMode="WordWrap" />
                 </VerticalStackLayout>
@@ -69,6 +83,23 @@
                                VerticalOptions="Center" />
                         <Switch Grid.Column="1" IsToggled="{Binding SepiaFilterEnabled}"
                                 SemanticProperties.Description="Filtro visual sepia" />
+                    </Grid>
+
+                    <BoxView HeightRequest="1" BackgroundColor="{StaticResource SubtleBorder}" />
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" MinimumHeightRequest="48">
+                        <VerticalStackLayout Spacing="2" VerticalOptions="Center">
+                            <Label Text="Atenuador nocturno cálido OLED"
+                                   TextColor="{StaticResource TextPrimary}"
+                                   LineBreakMode="WordWrap" />
+                            <Label Text="Reduce el brillo y la luz azul de páginas blancas sin invertir los colores de ilustraciones ni portadas."
+                                   TextColor="{StaticResource TextMuted}"
+                                   FontSize="11"
+                                   LineBreakMode="WordWrap" />
+                        </VerticalStackLayout>
+                        <Switch Grid.Column="1" IsToggled="{Binding OledWarmDimEnabled}"
+                                VerticalOptions="Center"
+                                SemanticProperties.Description="Atenuador nocturno cálido OLED" />
                     </Grid>
 
                     <BoxView HeightRequest="1" BackgroundColor="{StaticResource SubtleBorder}" />
@@ -144,12 +175,80 @@
                                 ThumbColor="{StaticResource NeonPurpleBright}"
                                 SemanticProperties.Description="Tamaño inicial del texto" />
                     </VerticalStackLayout>
-                    <Border BackgroundColor="{StaticResource Surface2}"
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <VerticalStackLayout Spacing="6">
+                            <Label Text="Tema de texto" TextColor="{StaticResource TextSecondary}" FontSize="13" />
+                            <Border BackgroundColor="{StaticResource Surface2}"
+                                    Stroke="{StaticResource SubtleBorder}" StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="48">
+                                <Grid ColumnDefinitions="*,22" ColumnSpacing="6">
+                                    <Label Text="{Binding SelectedTextThemeLabel}"
+                                           TextColor="{StaticResource TextPrimary}"
+                                           LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                    <Image Grid.Column="1" Source="nebula_chevron_down.png"
+                                           WidthRequest="16" HeightRequest="16" Aspect="AspectFit"
+                                           VerticalOptions="Center" InputTransparent="True" />
+                                    <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0"
+                                            Padding="0" MinimumHeightRequest="48"
+                                            ToolTipProperties.Text="Elegir tema Claro, Oscuro o Sepia"
+                                            SemanticProperties.Description="Elegir tema inicial para PDF adaptable y EPUB"
+                                            Clicked="OnTextThemeClicked" />
+                                </Grid>
+                            </Border>
+                        </VerticalStackLayout>
+                        <VerticalStackLayout Grid.Column="1" Spacing="6">
+                            <Label Text="Interlineado" TextColor="{StaticResource TextSecondary}" FontSize="13" />
+                            <Border BackgroundColor="{StaticResource Surface2}"
+                                    Stroke="{StaticResource SubtleBorder}" StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="48">
+                                <Grid ColumnDefinitions="*,22" ColumnSpacing="6">
+                                    <Label Text="{Binding SelectedTextLineSpacingLabel}"
+                                           TextColor="{StaticResource TextPrimary}"
+                                           LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                    <Image Grid.Column="1" Source="nebula_chevron_down.png"
+                                           WidthRequest="16" HeightRequest="16" Aspect="AspectFit"
+                                           VerticalOptions="Center" InputTransparent="True" />
+                                    <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0"
+                                            Padding="0" MinimumHeightRequest="48"
+                                            ToolTipProperties.Text="Elegir interlineado del texto"
+                                            SemanticProperties.Description="Elegir interlineado inicial"
+                                            Clicked="OnTextLineSpacingClicked" />
+                                </Grid>
+                            </Border>
+                        </VerticalStackLayout>
+                    </Grid>
+                    <VerticalStackLayout Spacing="6">
+                        <Label Text="Márgenes horizontales" TextColor="{StaticResource TextSecondary}" FontSize="13" />
+                        <Border BackgroundColor="{StaticResource Surface2}"
+                                Stroke="{StaticResource SubtleBorder}" StrokeThickness="1"
+                                StrokeShape="RoundRectangle 14" Padding="12,3" MinimumHeightRequest="48">
+                            <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
+                                <Label Text="{Binding SelectedTextMarginsLabel}"
+                                       TextColor="{StaticResource TextPrimary}"
+                                       LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                <Image Grid.Column="1" Source="nebula_chevron_down.png"
+                                       WidthRequest="18" HeightRequest="18" Aspect="AspectFit"
+                                       VerticalOptions="Center" InputTransparent="True" />
+                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0"
+                                        Padding="0" MinimumHeightRequest="48"
+                                        ToolTipProperties.Text="Elegir ancho de márgenes laterales"
+                                        SemanticProperties.Description="Elegir márgenes horizontales iniciales"
+                                        Clicked="OnTextMarginsClicked" />
+                            </Grid>
+                        </Border>
+                    </VerticalStackLayout>
+                    <Border BackgroundColor="{Binding TextPreviewBackgroundColor}"
                             Stroke="{StaticResource SubtleBorder}" StrokeThickness="1"
-                            StrokeShape="RoundRectangle 14" Padding="2">
-                        <WebView x:Name="TextPreviewWeb" HeightRequest="58" InputTransparent="True" />
+                            StrokeShape="RoundRectangle 14" Padding="{Binding TextPreviewPadding}" MinimumHeightRequest="64">
+                        <Label x:Name="TextPreviewLabel"
+                               Text="{x:Static services:TextFontCatalog.SampleText}"
+                               FontFamily="{Binding SelectedTextFontUiFamily}"
+                               FontSize="{Binding TextPreviewSize}"
+                               TextColor="{Binding TextPreviewTextColor}"
+                               LineHeight="{Binding TextPreviewLineHeight}"
+                               VerticalTextAlignment="Center" />
                     </Border>
-                    <Button Text="Restablecer fuente y tamaño" Clicked="OnResetTextDefaultsClicked" />
+                    <Button Text="Restablecer estilo de texto" Clicked="OnResetTextDefaultsClicked" />
                 </VerticalStackLayout>
             </Border>
 
@@ -287,14 +386,47 @@
                     <Label Text="Al descargar etiquetas, podrás revisar el resultado antes de guardarlo. Metron, Comic Vine y Google Books requieren una clave propia. Deja un campo vacío para quitar su clave."
                            TextColor="{StaticResource TextSecondary}" FontSize="13" LineBreakMode="WordWrap" />
                     <Label Text="Token de Metron" TextColor="{StaticResource TextSecondary}" FontSize="13" />
-                    <Entry Text="{Binding MetronToken}" IsPassword="True" Placeholder="Token de Metron"
-                           SemanticProperties.Description="Token de Metron" />
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                        <Entry x:Name="MetronTokenEntry" Text="{Binding MetronToken}" IsPassword="True" Placeholder="Token de Metron"
+                               SemanticProperties.Description="Token de Metron" />
+                        <Button x:Name="MetronToggleButton" Grid.Column="1" Text="Ver"
+                                MinimumWidthRequest="60" MinimumHeightRequest="44" Padding="10,4"
+                                SemanticProperties.Description="Mostrar token de Metron"
+                                ToolTipProperties.Text="Mostrar u ocultar token de Metron"
+                                Clicked="OnToggleMetronVisibilityClicked" />
+                        <Button Grid.Column="2" ImageSource="nebula_close.png" Style="{StaticResource NebulaIconButton}"
+                                SemanticProperties.Description="Limpiar token de Metron"
+                                ToolTipProperties.Text="Limpiar token de Metron"
+                                Clicked="OnClearMetronClicked" />
+                    </Grid>
                     <Label Text="Clave de Comic Vine" TextColor="{StaticResource TextSecondary}" FontSize="13" />
-                    <Entry Text="{Binding ComicVineApiKey}" IsPassword="True" Placeholder="Clave de Comic Vine"
-                           SemanticProperties.Description="Clave de Comic Vine" />
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                        <Entry x:Name="ComicVineKeyEntry" Text="{Binding ComicVineApiKey}" IsPassword="True" Placeholder="Clave de Comic Vine"
+                               SemanticProperties.Description="Clave de Comic Vine" />
+                        <Button x:Name="ComicVineToggleButton" Grid.Column="1" Text="Ver"
+                                MinimumWidthRequest="60" MinimumHeightRequest="44" Padding="10,4"
+                                SemanticProperties.Description="Mostrar clave de Comic Vine"
+                                ToolTipProperties.Text="Mostrar u ocultar clave de Comic Vine"
+                                Clicked="OnToggleComicVineVisibilityClicked" />
+                        <Button Grid.Column="2" ImageSource="nebula_close.png" Style="{StaticResource NebulaIconButton}"
+                                SemanticProperties.Description="Limpiar clave de Comic Vine"
+                                ToolTipProperties.Text="Limpiar clave de Comic Vine"
+                                Clicked="OnClearComicVineClicked" />
+                    </Grid>
                     <Label Text="Clave de Google Books" TextColor="{StaticResource TextSecondary}" FontSize="13" />
-                    <Entry Text="{Binding GoogleBooksApiKey}" IsPassword="True" Placeholder="Clave de Google Books"
-                           SemanticProperties.Description="Clave de Google Books" />
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                        <Entry x:Name="GoogleBooksKeyEntry" Text="{Binding GoogleBooksApiKey}" IsPassword="True" Placeholder="Clave de Google Books"
+                               SemanticProperties.Description="Clave de Google Books" />
+                        <Button x:Name="GoogleBooksToggleButton" Grid.Column="1" Text="Ver"
+                                MinimumWidthRequest="60" MinimumHeightRequest="44" Padding="10,4"
+                                SemanticProperties.Description="Mostrar clave de Google Books"
+                                ToolTipProperties.Text="Mostrar u ocultar clave de Google Books"
+                                Clicked="OnToggleGoogleBooksVisibilityClicked" />
+                        <Button Grid.Column="2" ImageSource="nebula_close.png" Style="{StaticResource NebulaIconButton}"
+                                SemanticProperties.Description="Limpiar clave de Google Books"
+                                ToolTipProperties.Text="Limpiar clave de Google Books"
+                                Clicked="OnClearGoogleBooksClicked" />
+                    </Grid>
                     <Button Text="Guardar claves" ImageSource="nebula_save_keys.png" ContentLayout="Left,8"
                             Command="{Binding SaveOnlineKeysCommand}" HorizontalOptions="Start" />
                     <Label Text="Todas las fuentes sirven para cualquier formato. Open Library, AniList y Crossref no necesitan clave. Las fuentes con claves pendientes de configurar no aparecen al descargar etiquetas."
@@ -348,12 +480,16 @@
                     <Label Text="CACHÉ"
                            TextColor="{StaticResource NeonPurpleBright}"
                            FontFamily="OpenSansSemibold" FontSize="12" CharacterSpacing="1.4" />
-                    <Label Text="Libera las páginas en memoria y borra las miniaturas guardadas."
+                    <Label Text="Libera las páginas en memoria, portadas, archivos temporales y opcionalmente la caché OCR."
                            TextColor="{StaticResource TextSecondary}" FontSize="13" LineBreakMode="WordWrap" />
+                    <Label Text="{Binding CacheUsageSummary}"
+                           TextColor="{StaticResource NeonPurpleBright}" FontFamily="OpenSansSemibold"
+                           FontSize="12.5" LineBreakMode="WordWrap" />
                     <Button Text="Borrar caché" ImageSource="nebula_clear_cache.png" ContentLayout="Left,8"
-                            Command="{Binding ClearCacheCommand}"
+                            Clicked="OnClearCacheClicked"
                             HorizontalOptions="Start"
-                            SemanticProperties.Description="Borrar caché de páginas y portadas" />
+                            ToolTipProperties.Text="Liberar memoria, portadas y archivos temporales"
+                            SemanticProperties.Description="Borrar caché de páginas, portadas y temporales" />
                     <Label Text="{Binding CacheStatusMessage}"
                            TextColor="{StaticResource TextSecondary}" FontSize="13" LineBreakMode="WordWrap" />
                 </VerticalStackLayout>
