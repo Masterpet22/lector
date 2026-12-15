@@ -139,4 +139,26 @@ public class PhaseFiveUiUxTests
         Assert.Contains("Text=\"Añadir documentos\"", libraryXaml);
         Assert.Contains("MinimumWidthRequest=\"44\" MinimumHeightRequest=\"44\"", libraryXaml);
     }
+
+    [Fact]
+    public void OverlayHitButtonsNeverObscureLabelsOnHoverOrFocus()
+    {
+        var stylesXaml = File.ReadAllText(Path.Combine(RepoRoot, "NebulaReader", "Resources", "Styles", "Styles.xaml"));
+        Assert.Contains("x:Key=\"OverlayHitButton\"", stylesXaml);
+        Assert.Contains("<VisualState x:Name=\"Pressed\">", stylesXaml);
+        Assert.Contains("#26D884FF", stylesXaml);
+        Assert.Contains("#3D7C3AED", stylesXaml);
+        Assert.Contains("#22D884FF", stylesXaml);
+
+        foreach (var file in new[] { "SettingsPage.xaml", "LibraryFilterBar.xaml", "LibraryPage.xaml" })
+        {
+            var xaml = File.ReadAllText(Path.Combine(RepoRoot, "NebulaReader", "Views", file));
+            Assert.DoesNotContain("BackgroundColor=\"Transparent\"", xaml);
+            Assert.Contains("Style=\"{StaticResource OverlayHitButton}\"", xaml);
+        }
+
+        var dialogCs = File.ReadAllText(Path.Combine(RepoRoot, "NebulaReader", "Views", "NebulaDialog.cs"));
+        Assert.Contains("NebulaTheme.ApplyOverlayHitStyle(hitButton)", dialogCs);
+        Assert.Contains("contentGrid.Children.Add(hitButton)", dialogCs);
+    }
 }

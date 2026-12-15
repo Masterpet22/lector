@@ -8,10 +8,11 @@ public sealed class BookReaderPreferences
 {
     [PrimaryKey]
     public string BookId { get; set; } = string.Empty;
-    public ReaderLayoutMode LayoutMode { get; set; }
+    public ReaderLayoutMode LayoutMode { get; set; } = ReaderLayoutMode.ContinuousVertical;
     public PageFitMode PageFitMode { get; set; }
     public bool RightToLeftManga { get; set; }
     public ReaderVisualFilter VisualFilter { get; set; }
+    public bool PreserveImagesInFilter { get; set; }
     public bool CoverSoloInDoublePage { get; set; }
     public bool SmartCropMargins { get; set; }
     public bool TextNightMode { get; set; }

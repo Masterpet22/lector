@@ -79,10 +79,12 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsPdfBook))]
+    [NotifyPropertyChangedFor(nameof(SupportsVisualAnnotations))]
     [NotifyPropertyChangedFor(nameof(FilterModeLabel))]
     public partial BookItem? CurrentBook { get; set; }
 
     public bool IsPdfBook => CurrentBook?.Format == BookFormat.Pdf;
+    public bool SupportsVisualAnnotations => CurrentBook?.Format.IsVisualReaderFormat() == true;
 
     [ObservableProperty]
     public partial int CurrentPageIndex { get; set; }
@@ -126,7 +128,7 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PreviousVisualLabel))]
     [NotifyPropertyChangedFor(nameof(NextVisualLabel))]
-    public partial bool IsContinuousVertical { get; set; }
+    public partial bool IsContinuousVertical { get; set; } = true;
 
     [ObservableProperty]
     public partial bool IsDoublePageEnabled { get; set; }
@@ -143,8 +145,12 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
     public partial bool IsSmartCropMarginsEnabled { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreserveImagesLabel))]
+    public partial bool IsPreserveImagesInFilterEnabled { get; set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LayoutModeIcon))]
-    public partial ReaderLayoutMode LayoutMode { get; set; }
+    public partial ReaderLayoutMode LayoutMode { get; set; } = ReaderLayoutMode.ContinuousVertical;
 
     [ObservableProperty]
     public partial PageFitMode PageFitMode { get; set; }
@@ -159,6 +165,7 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
     public partial bool IsNightMode { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FilterModeIcon))]
     public partial ReaderVisualFilter VisualFilter { get; set; }
 
     public bool CanScrubPages => TotalPages > 1;
@@ -171,14 +178,14 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
     public string LayoutModeIcon => LayoutMode switch
     {
         ReaderLayoutMode.SinglePage => "nebula_layout_single.png",
-        ReaderLayoutMode.ContinuousVertical => "nebula_layout_continuous.png",
-        _ => "nebula_layout_spread.png"
+        ReaderLayoutMode.DoublePage => "nebula_layout_spread.png",
+        _ => "nebula_layout_continuous.png"
     };
     public string LayoutModeLabel => LayoutMode switch
     {
         ReaderLayoutMode.SinglePage => "Vista: 1 Pág.",
-        ReaderLayoutMode.ContinuousVertical => "Vista: Continua ↓",
-        _ => "Vista: Doble"
+        ReaderLayoutMode.DoublePage => "Vista: Doble",
+        _ => "Vista: Continua ↓"
     };
     public string FitModeLabel => PageFitMode switch
     {
@@ -188,15 +195,19 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
     };
     public string CoverSoloLabel => IsCoverSoloInDoublePage ? "Portada individual: Sí" : "Portada individual: No";
     public string SmartCropLabel => IsSmartCropMarginsEnabled ? "Recortar márgenes: Sí" : "Recortar márgenes: No";
+    public string PreserveImagesLabel => IsPreserveImagesInFilterEnabled ? "Imágenes: Sin filtro" : "Imágenes: Con filtro";
     public string FullScreenButtonLabel => IsFullScreen ? "Ventana" : "Pant. Completa";
     public string FullScreenActionDescription => IsFullScreen ? "Salir de pantalla completa" : "Activar pantalla completa";
     public string FullScreenIcon => IsFullScreen ? "nebula_fullscreen_exit.png" : "nebula_fullscreen_enter.png";
+    public string FilterModeIcon => VisualFilter == ReaderVisualFilter.NightInvert
+        ? "nebula_filter_light.png"
+        : "nebula_filter_night.png";
     public string FilterModeLabel => IsPdfBook
         ? VisualFilter switch
         {
-            ReaderVisualFilter.OledWarmDim => "Entorno: Atenuado OLED",
-            ReaderVisualFilter.None => "Entorno: Normal",
-            _ => "Entorno: Oscuro"
+            ReaderVisualFilter.OledWarmDim => "Tema: Atenuado OLED",
+            ReaderVisualFilter.NightInvert => "Tema: Oscuro",
+            _ => "Tema: Normal"
         }
         : VisualFilter switch
         {
@@ -454,6 +465,7 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
 
         _pageAspectRatios.Clear();
         _smartCropRects.Clear();
+        _pdfImageRegions.Clear();
         _thumbnailCache.Clear();
         _defaultPageAspectRatio = 1.414f;
         _pdfAspectScanStarted = false;
@@ -491,6 +503,7 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
         _persistDebounceCts?.Cancel();
         _preloadLoopCts?.Cancel();
         _loadCts?.Cancel();
+        _pdfImageRegions.Dispose();
         _fullScreenService.FullScreenChanged -= OnFullScreenChanged;
         _settingsService.SettingsChanged -= OnSettingsChanged;
 
@@ -528,6 +541,7 @@ public partial class ReaderViewModel : BaseViewModel, IQueryAttributable
 
         _pageAspectRatios.Clear();
         _smartCropRects.Clear();
+        _pdfImageRegions.Clear();
         _thumbnailCache.Clear();
         _defaultPageAspectRatio = 1.414f;
         _pdfAspectScanStarted = false;

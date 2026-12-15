@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.Input;
 using NebulaReader.Models;
 using NebulaReader.Services;
+using SkiaSharp;
 
 namespace NebulaReader.ViewModels;
 
@@ -9,6 +10,21 @@ namespace NebulaReader.ViewModels;
 /// </summary>
 public partial class ReaderViewModel
 {
+    private readonly PdfImageRegionCache _pdfImageRegions = new();
+
+    public bool TryGetPdfImageRegions(int pageIndex, out IReadOnlyList<SKRect> regions)
+    {
+        if (CurrentBook is not { Format: BookFormat.Pdf } book ||
+            !IsPreserveImagesInFilterEnabled ||
+            VisualFilter == ReaderVisualFilter.None)
+        {
+            regions = Array.Empty<SKRect>();
+            return true;
+        }
+
+        _pdfImageRegions.Configure(book.FilePath, RaisePageContentReady);
+        return _pdfImageRegions.TryGetImageRegions(pageIndex, out regions);
+    }
     [RelayCommand]
     private Task ToggleReadingDirectionAsync()
     {
@@ -60,6 +76,12 @@ public partial class ReaderViewModel
     private Task ToggleSmartCropMarginsAsync()
     {
         return ChangeBookPreferencesAsync(p => p.SmartCropMargins = !p.SmartCropMargins);
+    }
+
+    [RelayCommand]
+    private Task TogglePreserveImagesInFilterAsync()
+    {
+        return ChangeBookPreferencesAsync(p => p.PreserveImagesInFilter = !p.PreserveImagesInFilter);
     }
 
     [RelayCommand]
@@ -117,18 +139,20 @@ public partial class ReaderViewModel
     {
         ApplyReaderModes(_settingsService.LayoutMode, _settingsService.PageFitMode,
             _settingsService.RightToLeftMangaMode, _settingsService.VisualFilter,
-            coverSoloInDoublePage: false, smartCropMargins: false);
+            coverSoloInDoublePage: false, smartCropMargins: false,
+            preserveImagesInFilter: _settingsService.PreserveImagesInFilter);
     }
 
     private void ApplyReaderPreferences(BookReaderPreferences preferences)
     {
         ApplyReaderModes(preferences.LayoutMode, preferences.PageFitMode,
             preferences.RightToLeftManga, preferences.VisualFilter,
-            preferences.CoverSoloInDoublePage, preferences.SmartCropMargins);
+            preferences.CoverSoloInDoublePage, preferences.SmartCropMargins,
+            preferences.PreserveImagesInFilter);
     }
 
     private void ApplyReaderModes(ReaderLayoutMode layout, PageFitMode fit, bool rightToLeft, ReaderVisualFilter filter,
-        bool coverSoloInDoublePage, bool smartCropMargins)
+        bool coverSoloInDoublePage, bool smartCropMargins, bool preserveImagesInFilter)
     {
         IsNightMode = filter != ReaderVisualFilter.None;
         VisualFilter = filter;
@@ -138,6 +162,7 @@ public partial class ReaderViewModel
         IsDoublePageEnabled = LayoutMode == ReaderLayoutMode.DoublePage;
         IsCoverSoloInDoublePage = coverSoloInDoublePage;
         IsSmartCropMarginsEnabled = smartCropMargins;
+        IsPreserveImagesInFilterEnabled = preserveImagesInFilter;
         PageFitMode = fit;
 
         RecalculateDoublePageState();
@@ -148,6 +173,7 @@ public partial class ReaderViewModel
         OnPropertyChanged(nameof(FilterModeLabel));
         OnPropertyChanged(nameof(CoverSoloLabel));
         OnPropertyChanged(nameof(SmartCropLabel));
+        OnPropertyChanged(nameof(PreserveImagesLabel));
     }
 
     private BookReaderPreferences CaptureReaderPreferences(string bookId) => new()
@@ -157,8 +183,15 @@ public partial class ReaderViewModel
         PageFitMode = PageFitMode,
         RightToLeftManga = IsRightToLeftManga,
         VisualFilter = VisualFilter,
+        PreserveImagesInFilter = IsPreserveImagesInFilterEnabled,
         CoverSoloInDoublePage = IsCoverSoloInDoublePage,
-        SmartCropMargins = IsSmartCropMarginsEnabled
+        SmartCropMargins = IsSmartCropMarginsEnabled,
+        TextFontFamily = _settingsService.DefaultTextFontFamily,
+        TextFontPercent = _settingsService.DefaultTextFontPercent,
+        TextTheme = _settingsService.DefaultTextTheme,
+        TextNightMode = _settingsService.DefaultTextTheme == TextReaderTheme.Dark,
+        TextLineSpacing = _settingsService.DefaultTextLineSpacing,
+        TextHorizontalMargins = _settingsService.DefaultTextHorizontalMargins
     };
 
     private async Task ChangeBookPreferencesAsync(Action<BookReaderPreferences> change)
@@ -174,6 +207,7 @@ public partial class ReaderViewModel
             preferences.PageFitMode = PageFitMode;
             preferences.RightToLeftManga = IsRightToLeftManga;
             preferences.VisualFilter = VisualFilter;
+            preferences.PreserveImagesInFilter = IsPreserveImagesInFilterEnabled;
             preferences.CoverSoloInDoublePage = IsCoverSoloInDoublePage;
             preferences.SmartCropMargins = IsSmartCropMarginsEnabled;
             change(preferences);

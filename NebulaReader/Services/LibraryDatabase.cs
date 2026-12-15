@@ -266,9 +266,9 @@ public sealed class LibraryDatabase : ILibraryDatabase
         ArgumentException.ThrowIfNullOrWhiteSpace(comment.BookId);
         if (string.IsNullOrWhiteSpace(comment.Id) || string.IsNullOrWhiteSpace(comment.Quote) ||
             string.IsNullOrWhiteSpace(comment.AnchorText) || string.IsNullOrWhiteSpace(comment.Comment) ||
-            comment.TextOffset < 0 || comment.Format is not (BookFormat.Epub or BookFormat.Pdf) ||
+            comment.TextOffset < 0 || !comment.Format.IsSupportedBookFormat() ||
             (comment.Format == BookFormat.Epub && string.IsNullOrWhiteSpace(comment.SpinePath)) ||
-            (comment.Format == BookFormat.Pdf && comment.PageNumber < 1))
+            (comment.Format.IsVisualReaderFormat() && comment.PageNumber < 1))
             throw new ArgumentException("El comentario o su anclaje es inválido.", nameof(comment));
         ct.ThrowIfCancellationRequested();
         var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
@@ -307,9 +307,9 @@ public sealed class LibraryDatabase : ILibraryDatabase
         ArgumentException.ThrowIfNullOrWhiteSpace(highlight.BookId);
         if (string.IsNullOrWhiteSpace(highlight.Id) || string.IsNullOrWhiteSpace(highlight.Quote) ||
             string.IsNullOrWhiteSpace(highlight.AnchorText) ||
-            highlight.TextOffset < 0 || highlight.Format is not (BookFormat.Epub or BookFormat.Pdf) ||
+            highlight.TextOffset < 0 || !highlight.Format.IsSupportedBookFormat() ||
             (highlight.Format == BookFormat.Epub && string.IsNullOrWhiteSpace(highlight.SpinePath)) ||
-            (highlight.Format == BookFormat.Pdf && highlight.PageNumber < 1) ||
+            (highlight.Format.IsVisualReaderFormat() && highlight.PageNumber < 1) ||
             !HighlightColors.IsValidPdfRectsJson(highlight.PdfRectsJson))
             throw new ArgumentException("El resaltado o su anclaje es inválido.", nameof(highlight));
         highlight.ColorKey = HighlightColors.Normalize(highlight.ColorKey);
@@ -368,8 +368,8 @@ public sealed class LibraryDatabase : ILibraryDatabase
         ct.ThrowIfCancellationRequested();
         var conn = await GetConnectionAsync(ct).ConfigureAwait(false);
         var book = await GetBookByIdAsync(drawing.BookId, ct).ConfigureAwait(false);
-        if (book == null || book.Format != BookFormat.Pdf)
-            throw new InvalidOperationException("El documento PDF ya no está en la biblioteca.");
+        if (book == null || !book.Format.IsVisualReaderFormat())
+            throw new InvalidOperationException("El documento ya no está en la biblioteca.");
         drawing.Id = PdfPageDrawing.CreateId(drawing.BookId, drawing.PageNumber);
         drawing.StrokeCount = strokeCount;
         if (strokeCount == 0)
@@ -636,6 +636,7 @@ public sealed class LibraryDatabase : ILibraryDatabase
                         PageFitMode = entry.Preferences.PageFitMode,
                         RightToLeftManga = entry.Preferences.RightToLeftManga,
                         VisualFilter = entry.Preferences.VisualFilter,
+                        PreserveImagesInFilter = entry.Preferences.PreserveImagesInFilter,
                         CoverSoloInDoublePage = entry.Preferences.CoverSoloInDoublePage,
                         SmartCropMargins = entry.Preferences.SmartCropMargins,
                         TextNightMode = entry.Preferences.TextNightMode,
@@ -924,6 +925,8 @@ public sealed class LibraryDatabase : ILibraryDatabase
                     await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN CoverSoloInDoublePage INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
                 if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.SmartCropMargins)))
                     await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN SmartCropMargins INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
+                if (!preferenceColumns.Any(c => c.Name == nameof(BookReaderPreferences.PreserveImagesInFilter)))
+                    await connection.ExecuteAsync("ALTER TABLE BookReaderPreferences ADD COLUMN PreserveImagesInFilter INTEGER NOT NULL DEFAULT 0").ConfigureAwait(false);
                 _connection = connection;
                 return _connection;
             }

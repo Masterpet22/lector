@@ -366,7 +366,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
             _preferences = await _database.GetReaderPreferencesAsync(_book.Id) ??
                 new BookReaderPreferences { BookId = _book.Id, LayoutMode = _settings.LayoutMode,
                     PageFitMode = _settings.PageFitMode, RightToLeftManga = _settings.RightToLeftMangaMode,
-                    VisualFilter = _settings.VisualFilter,
+                    VisualFilter = _settings.VisualFilter, PreserveImagesInFilter = _settings.PreserveImagesInFilter,
                     TextNightMode = _settings.DefaultTextTheme == TextReaderTheme.Dark,
                     TextTheme = _settings.DefaultTextTheme,
                     TextLineSpacing = _settings.DefaultTextLineSpacing,
@@ -530,6 +530,7 @@ public sealed class EpubReaderPage : ContentPage, IQueryAttributable
         var theme = _preferences.GetEffectiveTextTheme();
         var themeLabel = ReadingTextStyle.GetThemeLabel(theme);
         _theme.Text = $"Tema: {themeLabel}";
+        _theme.ImageSource = theme == TextReaderTheme.Dark ? "nebula_filter_light.png" : "nebula_filter_night.png";
         TextReaderChrome.SetSelected(_theme, theme != TextReaderTheme.Light,
             $"Tema activo: {themeLabel}. Pulsa para cambiar",
             "Tema activo: Claro. Pulsa para cambiar a Oscuro o Sepia");

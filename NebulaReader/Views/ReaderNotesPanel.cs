@@ -293,10 +293,9 @@ internal sealed class ReaderNotesPanel : ContentView
                 HeightRequest = 44,
                 MinimumWidthRequest = 44,
                 MinimumHeightRequest = 44,
-                Padding = 0,
-                BackgroundColor = Colors.Transparent,
-                BorderWidth = 0
+                CornerRadius = 22
             };
+            NebulaTheme.ApplyOverlayHitStyle(hitButton);
             ToolTipProperties.SetText(hitButton, opt.Label);
             SemanticProperties.SetDescription(hitButton, $"Cambiar color a {opt.Label}");
             hitButton.Clicked += async (_, _) =>

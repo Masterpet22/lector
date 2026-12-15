@@ -35,6 +35,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
     private readonly Button _recognizeDocument = TextReaderChrome.Labeled("OCR documento", "nebula_ocr.png", "Reconocer texto de todo el documento con OCR");
     private readonly Button _cancelRecognition = TextReaderChrome.Labeled("Cancelar OCR", "nebula_stop.png", "Cancelar reconocimiento OCR");
     private readonly Button _family = TextReaderChrome.Labeled("Fuente", "nebula_font.png", "Elegir fuente de lectura");
+    private readonly Button _layoutMode = TextReaderChrome.Labeled("Vista: Continua ↓", "nebula_layout_continuous.png", "Alternar entre lectura continua y por páginas");
     private readonly Button _theme = TextReaderChrome.Labeled("Tema: Claro", "nebula_filter_night.png", "Cambiar tema de lectura (Claro, Oscuro, Sepia)");
     private readonly Button _lineSpacing = TextReaderChrome.Labeled("Interlineado: Cómodo", "nebula_reading_options.png", "Cambiar interlineado del texto");
     private readonly Button _margins = TextReaderChrome.Labeled("Márgenes: Normal", "nebula_fit.png", "Cambiar márgenes horizontales");
@@ -86,6 +87,14 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
     private CancellationTokenSource? _pageLoadCancellation;
     private readonly SemaphoreSlim _pageLoadGate = new(1, 1);
     private readonly ConcurrentDictionary<int, string> _pageTextCache = new();
+    private const int MaxContinuousDomPages = 12;
+    private readonly SortedDictionary<int, (PdfTextPage Page, PdfOcrResult? Ocr)> _continuousPages = new();
+    private int _continuousFirstPage;
+    private int _continuousLastPage;
+    private int _streamGeneration;
+    private bool _continuousAppending;
+    private bool _continuousPrepending;
+    private bool IsContinuousMode => _preferences.LayoutMode == ReaderLayoutMode.ContinuousVertical;
 #if WINDOWS
     private Microsoft.UI.Xaml.UIElement? _keyboardWindowRoot;
     private bool _webView2KeyHooked;
@@ -111,6 +120,28 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             {
                 e.Cancel = true;
                 Dispatcher.Dispatch(ToggleImmersiveChrome);
+                return;
+            }
+            if (url.Equals(TextWebInteraction.ContinuousNeedNextUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                e.Cancel = true;
+                Dispatcher.Dispatch(async () => await AppendNextContinuousPageAsync());
+                return;
+            }
+            if (url.Equals(TextWebInteraction.ContinuousNeedPrevUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                e.Cancel = true;
+                Dispatcher.Dispatch(async () => await PrependPrevContinuousPageAsync());
+                return;
+            }
+            if (url.StartsWith(TextWebInteraction.ContinuousActivePagePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                e.Cancel = true;
+                var rawPage = url[TextWebInteraction.ContinuousActivePagePrefix.Length..];
+                if (int.TryParse(rawPage, NumberStyles.Integer, CultureInfo.InvariantCulture, out var activePage))
+                {
+                    Dispatcher.Dispatch(async () => await OnContinuousActivePageChangedAsync(activePage));
+                }
                 return;
             }
             if (DocumentLinkHelper.TryParsePdfPageHref(url, out var targetPage))
@@ -201,6 +232,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         _header = header;
 
         _bookmarkButton.Clicked += async (_, _) => await TogglePageBookmarkAsync();
+        _layoutMode.Clicked += async (_, _) => await ToggleReadingLayoutModeAsync();
         _theme.Clicked += async (_, _) => await ChangeStyleAsync(p =>
         {
             var nextTheme = p.GetEffectiveTextTheme() switch
@@ -254,7 +286,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         _recognizeDocument.Clicked += async (_, _) => await StartRecognitionAsync(document: true);
         _cancelRecognition.Clicked += (_, _) => _ocrCancellation?.Cancel();
         _ttsButton.Clicked += async (_, _) => await StartTtsForCurrentPageAsync();
-        _optionsPanel = TextReaderChrome.Options(original, notes, _bookmarkButton, _ttsButton, _recognizeCurrent,
+        _optionsPanel = TextReaderChrome.Options(original, notes, _bookmarkButton, _ttsButton, _layoutMode, _recognizeCurrent,
             _recognizeDocument, _cancelRecognition, _theme, smaller, larger, _family, _lineSpacing, _margins, reset, _fullScreen);
         var toolbar = new Grid();
         toolbar.Add(_optionsPanel);
@@ -424,6 +456,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         var theme = _preferences.GetEffectiveTextTheme();
         var themeLabel = ReadingTextStyle.GetThemeLabel(theme);
         _theme.Text = $"Tema: {themeLabel}";
+        _theme.ImageSource = theme == TextReaderTheme.Dark ? "nebula_filter_light.png" : "nebula_filter_night.png";
         TextReaderChrome.SetSelected(_theme, theme != TextReaderTheme.Light,
             $"Tema activo: {themeLabel}. Pulsa para cambiar",
             "Tema activo: Claro. Pulsa para cambiar a Oscuro o Sepia");
@@ -437,6 +470,13 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         _margins.Text = $"Márgenes: {marginsLabel}";
         SemanticProperties.SetDescription(_margins, $"Cambiar márgenes horizontales, activos: {marginsLabel}");
         ToolTipProperties.SetText(_margins, $"Márgenes: {marginsLabel}");
+
+        var continuous = IsContinuousMode;
+        _layoutMode.Text = continuous ? "Vista: Continua ↓" : "Vista: Por páginas";
+        _layoutMode.ImageSource = continuous ? "nebula_layout_continuous.png" : "nebula_layout_single.png";
+        TextReaderChrome.SetSelected(_layoutMode, continuous,
+            "Lectura continua activa. Pulsa para cambiar a vista por páginas",
+            "Vista por páginas activa. Pulsa para cambiar a lectura continua");
     }
 
     protected override async void OnAppearing()
@@ -456,7 +496,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             _preferences = await _database.GetReaderPreferencesAsync(_book.Id) ??
                 new BookReaderPreferences { BookId = _book.Id, LayoutMode = _settings.LayoutMode,
                     PageFitMode = _settings.PageFitMode, RightToLeftManga = _settings.RightToLeftMangaMode,
-                    VisualFilter = _settings.VisualFilter,
+                    VisualFilter = _settings.VisualFilter, PreserveImagesInFilter = _settings.PreserveImagesInFilter,
                     TextNightMode = _settings.DefaultTextTheme == TextReaderTheme.Dark,
                     TextTheme = _settings.DefaultTextTheme,
                     TextLineSpacing = _settings.DefaultTextLineSpacing,
@@ -527,8 +567,49 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         _extractor = null;
         _imagePageSource?.Dispose();
         _imagePageSource = null;
+        _continuousPages.Clear();
+        _continuousFirstPage = 0;
+        _continuousLastPage = 0;
         _pageTextCache.Clear();
         base.OnDisappearing();
+    }
+
+    private async Task<(PdfTextPage Page, PdfOcrResult? Ocr)> LoadAdaptivePageDataAsync(
+        PdfTextExtractor extractor, int pageNumber, CancellationToken ct)
+    {
+        var page = await Task.Run(() => extractor.ExtractPage(pageNumber), ct);
+        ct.ThrowIfCancellationRequested();
+        PdfOcrResult? ocrResult = null;
+        if (PdfOcrPageComposer.NeedsOcr(page))
+        {
+            ocrResult = await LoadCachedRecognitionAsync(pageNumber, ct);
+            if (ocrResult != null) page = PdfOcrPageComposer.WithRecognizedText(page, ocrResult);
+        }
+        if (!page.HasText)
+        {
+            try
+            {
+                if (_book == null) throw new InvalidOperationException("No se recibió el PDF.");
+                _imagePageSource ??= await PdfBookSource.OpenAsync(_book.FilePath, _book.Title, ct);
+                using var bitmap = await _imagePageSource.GetPageBitmapAsync(pageNumber - 1, 1600, ct);
+                var imageData = await Task.Run(() =>
+                {
+                    using var encoded = bitmap?.Encode(SKEncodedImageFormat.Jpeg, 88);
+                    return encoded?.ToArray();
+                }, ct);
+                if (imageData != null)
+                    page = page with { Images = [new PdfImageElement(imageData, 0, 0,
+                        page.Width, page.Height, "image/jpeg")] };
+            }
+            catch (OperationCanceledException) { throw; }
+            catch
+            {
+                // Embedded images may still provide a readable page; otherwise use the original.
+            }
+        }
+        if (page.HasText)
+            _pageTextCache[pageNumber] = string.Concat(page.Text.Select(block => block.Text));
+        return (page, ocrResult);
     }
 
     private async Task OpenPageAsync(int pageNumber, int offset = 0, double fraction = 0)
@@ -549,41 +630,37 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             {
                 cancellation.Token.ThrowIfCancellationRequested();
                 _ready = false;
-                var page = await Task.Run(() => extractor.ExtractPage(pageNumber), cancellation.Token);
-                cancellation.Token.ThrowIfCancellationRequested();
-                PdfOcrResult? ocrResult = null;
-                if (PdfOcrPageComposer.NeedsOcr(page))
-                {
-                    ocrResult = await LoadCachedRecognitionAsync(pageNumber, cancellation.Token);
-                    if (ocrResult != null) page = PdfOcrPageComposer.WithRecognizedText(page, ocrResult);
-                }
-                if (!page.HasText)
-                {
-                    try
-                    {
-                        if (_book == null) throw new InvalidOperationException("No se recibió el PDF.");
-                        _imagePageSource ??= await PdfBookSource.OpenAsync(_book.FilePath, _book.Title,
-                            cancellation.Token);
-                        using var bitmap = await _imagePageSource.GetPageBitmapAsync(pageNumber - 1, 1600,
-                            cancellation.Token);
-                        var imageData = await Task.Run(() =>
-                        {
-                            using var encoded = bitmap?.Encode(SKEncodedImageFormat.Jpeg, 88);
-                            return encoded?.ToArray();
-                        }, cancellation.Token);
-                        if (imageData != null)
-                            page = page with { Images = [new PdfImageElement(imageData, 0, 0,
-                                page.Width, page.Height, "image/jpeg")] };
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch
-                    {
-                        // Embedded images may still provide a readable page; otherwise use the original.
-                    }
-                    returnToOriginal = page.Images.Count == 0;
-                }
+                _streamGeneration++;
+                var (page, ocrResult) = await LoadAdaptivePageDataAsync(extractor, pageNumber, cancellation.Token);
+                returnToOriginal = !page.HasText && page.Images.Count == 0;
                 cancellation.Token.ThrowIfCancellationRequested();
                 if (!_loaded) return;
+
+                _continuousPages.Clear();
+                _continuousFirstPage = pageNumber;
+                _continuousLastPage = pageNumber;
+                _continuousAppending = false;
+                _continuousPrepending = false;
+
+                if (!returnToOriginal && IsContinuousMode)
+                {
+                    _continuousPages[pageNumber] = (page, ocrResult);
+                    if (pageNumber < extractor.PageCount)
+                    {
+                        try
+                        {
+                            var nextData = await LoadAdaptivePageDataAsync(extractor, pageNumber + 1, cancellation.Token);
+                            if (nextData.Page.HasText || nextData.Page.Images.Count > 0)
+                            {
+                                _continuousPages[pageNumber + 1] = nextData;
+                                _continuousLastPage = pageNumber + 1;
+                            }
+                        }
+                        catch (OperationCanceledException) { throw; }
+                        catch { /* La siguiente página se cargará al desplazar. */ }
+                    }
+                }
+
                 _pageNumber = pageNumber;
                 _pageData = page;
                 _ocrResult = ocrResult;
@@ -595,8 +672,6 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
                 _title.Text = _book?.Title ?? "PDF";
                 SyncPageSlider();
                 _recognizeCurrent.IsVisible = ocrResult == null && PdfOcrPageComposer.NeedsOcr(page);
-                if (page.HasText)
-                    _pageTextCache[pageNumber] = string.Concat(page.Text.Select(block => block.Text));
                 if (!returnToOriginal) await RenderPageAsync(cancellation.Token);
             }
             finally { _pageLoadGate.Release(); }
@@ -703,6 +778,13 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             await PersistPositionAsync(force: true);
             if (generation != _pageJumpGeneration || !_loaded) return;
             _pendingSearchHit = _activeSearchHit = null;
+            if (IsContinuousMode && _ready && _continuousPages.ContainsKey(target))
+            {
+                await ScrollToLoadedContinuousPageAsync(target, offset: 0);
+                if (generation == _pageJumpGeneration && _loaded && _pageNumber == target)
+                    await PersistStartAsync();
+                return;
+            }
             await OpenPageAsync(target);
             if (generation == _pageJumpGeneration && _loaded && _pageNumber == target)
                 await PersistStartAsync();
@@ -835,7 +917,12 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             TextFontPercent = _preferences.TextFontPercent,
             TextFontFamily = _preferences.TextFontFamily
         };
-        var html = await Task.Run(() => PdfAdaptiveHtmlBuilder.Build(pageData, prefsSnapshot), ct);
+        var continuousSnapshot = IsContinuousMode && _continuousPages.Count > 0
+            ? _continuousPages.Values.Select(entry => entry.Page).ToArray()
+            : null;
+        var html = await Task.Run(() => continuousSnapshot != null
+            ? PdfAdaptiveHtmlBuilder.BuildContinuousDocument(continuousSnapshot, prefsSnapshot)
+            : PdfAdaptiveHtmlBuilder.Build(pageData, prefsSnapshot), ct);
         if (!_loaded || !ReferenceEquals(_pageData, pageData)) return;
         _web.Source = new HtmlWebViewSource { Html = html };
     }
@@ -849,13 +936,230 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         await RestorePositionAsync(_pendingOffset, _pendingFraction);
         _ready = true;
         await TextWebInteraction.InstallImmersiveTapHandlerAsync(_web);
+        if (IsContinuousMode)
+        {
+            await InstallContinuousScrollBridgeAsync();
+        }
         await SyncPageBookmarkButtonAsync();
         await RefreshPageAnnotationsAsync();
-        if (_pendingSearchHit is { } hit && hit.UnitIndex + 1 == _pageNumber)
+        if (_pendingSearchHit is { } hit)
         {
-            await TextWebInteraction.HighlightAsync(_web, hit.TextOffset, hit.Length);
-            _pendingSearchHit = null;
+            var hitPage = hit.UnitIndex + 1;
+            if (hitPage == _pageNumber || (IsContinuousMode && _continuousPages.ContainsKey(hitPage)))
+            {
+                await TextWebInteraction.HighlightAsync(_web, hit.TextOffset, hit.Length,
+                    IsContinuousMode ? hitPage : null);
+                _pendingSearchHit = null;
+            }
         }
+        if (IsContinuousMode)
+        {
+            try { await _web.EvaluateJavaScriptAsync("window.__nebulaContinuousCheck?.();true"); }
+            catch { }
+        }
+    }
+
+    private async Task InstallContinuousScrollBridgeAsync()
+    {
+        var activePage = _pageNumber;
+        var script = "(() => {" +
+            "if(window.__nebulaContinuousInstalled){window.__nebulaContinuousResetFlags?.();return true;}" +
+            "window.__nebulaContinuousInstalled=true;" +
+            $"let lastReportedPage={activePage};let nextPending=false;let prevPending=false;let raf=0;" +
+            "window.__nebulaContinuousResetFlags=()=>{nextPending=false;prevPending=false;};" +
+            "window.__nebulaContinuousSetReported=(p)=>{lastReportedPage=p;};" +
+            "window.__nebulaContinuousCheck=()=>{" +
+            "const sections=document.querySelectorAll('section.nebula-pdf-page[data-page]');if(!sections.length)return;" +
+            "let active=parseInt(sections[0].dataset.page,10);" +
+            "for(let i=0;i<sections.length;i++){const r=sections[i].getBoundingClientRect();" +
+            "if(r.top<=110&&r.bottom>48){active=parseInt(sections[i].dataset.page,10);break;}" +
+            "if(r.top<=110)active=parseInt(sections[i].dataset.page,10);}" +
+            "if(Number.isFinite(active)&&active!==lastReportedPage){lastReportedPage=active;" +
+            $"window.location.href='{TextWebInteraction.ContinuousActivePagePrefix}'+active;return;}}" +
+            "const scrollTop=window.scrollY||document.documentElement.scrollTop||document.body.scrollTop||0;" +
+            "const docHeight=Math.max(document.documentElement.scrollHeight,document.body.scrollHeight);" +
+            "const distBottom=docHeight-(scrollTop+window.innerHeight);" +
+            "if(!nextPending&&distBottom<Math.max(600,window.innerHeight*1.5)){nextPending=true;" +
+            $"window.location.href='{TextWebInteraction.ContinuousNeedNextUrl}';return;}}" +
+            "if(!prevPending&&scrollTop<Math.max(220,window.innerHeight*0.4)){prevPending=true;" +
+            $"window.location.href='{TextWebInteraction.ContinuousNeedPrevUrl}';}};" +
+            "};" +
+            "window.addEventListener('scroll',()=>{if(raf)return;raf=requestAnimationFrame(()=>{raf=0;window.__nebulaContinuousCheck();});},{passive:true});" +
+            "return true;})()";
+        try { await _web.EvaluateJavaScriptAsync(script); }
+        catch { }
+    }
+
+    private async Task AppendNextContinuousPageAsync()
+    {
+        if (!IsContinuousMode || !_loaded || !_ready || _extractor == null || _continuousAppending) return;
+        var nextPage = _continuousLastPage + 1;
+        if (nextPage > _extractor.PageCount)
+        {
+            try { await _web.EvaluateJavaScriptAsync("window.__nebulaContinuousResetFlags?.();true"); } catch { }
+            return;
+        }
+
+        _continuousAppending = true;
+        var gen = _streamGeneration;
+        try
+        {
+            (PdfTextPage Page, PdfOcrResult? Ocr) loaded;
+            await _pageLoadGate.WaitAsync();
+            try
+            {
+                if (!_loaded || !IsContinuousMode || gen != _streamGeneration || _extractor == null) return;
+                loaded = await LoadAdaptivePageDataAsync(_extractor, nextPage, CancellationToken.None);
+            }
+            finally { _pageLoadGate.Release(); }
+
+            if (!_loaded || !IsContinuousMode || gen != _streamGeneration) return;
+            var fragment = await Task.Run(() => PdfAdaptiveHtmlBuilder.BuildContinuousPageFragment(loaded.Page));
+            if (!_loaded || !IsContinuousMode || gen != _streamGeneration) return;
+
+            var pageToTrim = _continuousPages.Count >= MaxContinuousDomPages && _continuousFirstPage < _pageNumber - 1
+                ? _continuousFirstPage : 0;
+
+            var script = "(() => {" +
+                "const stream=document.getElementById('nebula-stream');if(!stream)return false;" +
+                $"if(!stream.querySelector('section.nebula-pdf-page[data-page=\"{nextPage}\"]')){{stream.insertAdjacentHTML('beforeend',{JsonSerializer.Serialize(fragment)});}}" +
+                (pageToTrim > 0
+                    ? $"const oldSec=stream.querySelector('section.nebula-pdf-page[data-page=\"{pageToTrim}\"]');" +
+                      $"const oldDiv=stream.querySelector('.nebula-page-divider[data-divider-page=\"{pageToTrim}\"]');" +
+                      "if(oldSec){const before=document.documentElement.scrollHeight;if(oldDiv)oldDiv.remove();oldSec.remove();" +
+                      "const delta=before-document.documentElement.scrollHeight;if(delta>0)window.scrollBy(0,-delta);}"
+                    : "") +
+                "window.__nebulaContinuousResetFlags?.();return true;})()";
+
+            await _web.EvaluateJavaScriptAsync(script);
+            _continuousPages[nextPage] = loaded;
+            _continuousLastPage = Math.Max(_continuousLastPage, nextPage);
+            if (pageToTrim > 0)
+            {
+                _continuousPages.Remove(pageToTrim);
+                _continuousFirstPage = _continuousPages.Keys.First();
+            }
+
+            await RefreshPageAnnotationsForSinglePageAsync(nextPage);
+            try { await _web.EvaluateJavaScriptAsync("window.__nebulaContinuousCheck?.();true"); } catch { }
+        }
+        catch { }
+        finally
+        {
+            _continuousAppending = false;
+        }
+    }
+
+    private async Task PrependPrevContinuousPageAsync()
+    {
+        if (!IsContinuousMode || !_loaded || !_ready || _extractor == null || _continuousPrepending) return;
+        var prevPage = _continuousFirstPage - 1;
+        if (prevPage < 1)
+        {
+            try { await _web.EvaluateJavaScriptAsync("window.__nebulaContinuousResetFlags?.();true"); } catch { }
+            return;
+        }
+
+        _continuousPrepending = true;
+        var gen = _streamGeneration;
+        try
+        {
+            (PdfTextPage Page, PdfOcrResult? Ocr) loaded;
+            await _pageLoadGate.WaitAsync();
+            try
+            {
+                if (!_loaded || !IsContinuousMode || gen != _streamGeneration || _extractor == null) return;
+                loaded = await LoadAdaptivePageDataAsync(_extractor, prevPage, CancellationToken.None);
+            }
+            finally { _pageLoadGate.Release(); }
+
+            if (!_loaded || !IsContinuousMode || gen != _streamGeneration) return;
+            var fragment = await Task.Run(() => PdfAdaptiveHtmlBuilder.BuildContinuousPageFragment(loaded.Page));
+            if (!_loaded || !IsContinuousMode || gen != _streamGeneration) return;
+
+            var pageToTrim = _continuousPages.Count >= MaxContinuousDomPages && _continuousLastPage > _pageNumber + 1
+                ? _continuousLastPage : 0;
+
+            var script = "(() => {" +
+                "const stream=document.getElementById('nebula-stream');if(!stream)return false;" +
+                $"if(!stream.querySelector('section.nebula-pdf-page[data-page=\"{prevPage}\"]')){{const before=document.documentElement.scrollHeight;" +
+                $"stream.insertAdjacentHTML('afterbegin',{JsonSerializer.Serialize(fragment)});" +
+                "const delta=document.documentElement.scrollHeight-before;if(delta>0)window.scrollBy(0,delta);}" +
+                (pageToTrim > 0
+                    ? $"const oldSec=stream.querySelector('section.nebula-pdf-page[data-page=\"{pageToTrim}\"]');" +
+                      $"const oldDiv=stream.querySelector('.nebula-page-divider[data-divider-page=\"{pageToTrim}\"]');" +
+                      "if(oldDiv)oldDiv.remove();if(oldSec)oldSec.remove();"
+                    : "") +
+                "window.__nebulaContinuousResetFlags?.();return true;})()";
+
+            await _web.EvaluateJavaScriptAsync(script);
+            _continuousPages[prevPage] = loaded;
+            _continuousFirstPage = Math.Min(_continuousFirstPage, prevPage);
+            if (pageToTrim > 0)
+            {
+                _continuousPages.Remove(pageToTrim);
+                _continuousLastPage = _continuousPages.Keys.Last();
+            }
+
+            await RefreshPageAnnotationsForSinglePageAsync(prevPage);
+        }
+        catch { }
+        finally
+        {
+            _continuousPrepending = false;
+        }
+    }
+
+    private async Task OnContinuousActivePageChangedAsync(int activePage)
+    {
+        if (!IsContinuousMode || !_loaded || activePage == _pageNumber ||
+            !_continuousPages.TryGetValue(activePage, out var entry))
+        {
+            return;
+        }
+
+        _pageNumber = activePage;
+        _pageData = entry.Page;
+        _ocrResult = entry.Ocr;
+        if (_ocrCancellation == null) _ocrStatus.IsVisible = entry.Ocr != null;
+        if (entry.Ocr != null)
+            _ocrStatus.Text = $"Texto reconocido ({entry.Ocr.Language}); revísalo, puede contener errores.";
+        _recognizeCurrent.IsVisible = entry.Ocr == null && PdfOcrPageComposer.NeedsOcr(entry.Page);
+        SyncPageSlider();
+        await SyncPageBookmarkButtonAsync();
+        await UpdateDrawingNoticeBannerAsync();
+        if (_book != null)
+            _sessionTracker?.RecordActivity(_pageNumber, LibraryBrowseService.GetProgress(_book));
+    }
+
+    private async Task ScrollToLoadedContinuousPageAsync(int targetPage, int offset = 0)
+    {
+        if (!_continuousPages.TryGetValue(targetPage, out var entry)) return;
+        _pageNumber = targetPage;
+        _pageData = entry.Page;
+        _ocrResult = entry.Ocr;
+        if (_ocrCancellation == null) _ocrStatus.IsVisible = entry.Ocr != null;
+        if (entry.Ocr != null)
+            _ocrStatus.Text = $"Texto reconocido ({entry.Ocr.Language}); revísalo, puede contener errores.";
+        _recognizeCurrent.IsVisible = entry.Ocr == null && PdfOcrPageComposer.NeedsOcr(entry.Page);
+        SyncPageSlider();
+        try { await _web.EvaluateJavaScriptAsync($"window.__nebulaContinuousSetReported?.({targetPage});true"); } catch { }
+        await RestorePositionAsync(offset, 0);
+        await SyncPageBookmarkButtonAsync();
+        await UpdateDrawingNoticeBannerAsync();
+    }
+
+    private async Task ToggleReadingLayoutModeAsync()
+    {
+        if (_book == null) return;
+        var (offset, fraction) = await ReadPositionAsync(force: true);
+        _preferences.LayoutMode = IsContinuousMode
+            ? ReaderLayoutMode.SinglePage
+            : ReaderLayoutMode.ContinuousVertical;
+        SyncFontButtonLabel();
+        await _database.SaveReaderPreferencesAsync(_preferences);
+        ShowToast(IsContinuousMode ? "Lectura continua activada" : "Vista por páginas activada");
+        await OpenPageAsync(_pageNumber, offset, fraction);
     }
 
     private async Task SearchDocumentAsync(string term, IProgress<DocumentSearchProgress> progress,
@@ -916,8 +1220,18 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         if (generation != _pageJumpGeneration || !_loaded) return;
         _pendingSearchHit = hit;
         _activeSearchHit = hit;
-        await OpenPageAsync(hit.UnitIndex + 1, hit.TextOffset);
-        if (generation == _pageJumpGeneration && _loaded && _pageNumber == hit.UnitIndex + 1)
+        var hitPage = hit.UnitIndex + 1;
+        if (IsContinuousMode && _ready && _continuousPages.ContainsKey(hitPage))
+        {
+            await ScrollToLoadedContinuousPageAsync(hitPage, hit.TextOffset);
+            await TextWebInteraction.HighlightAsync(_web, hit.TextOffset, hit.Length, hitPage);
+            _pendingSearchHit = null;
+            if (generation == _pageJumpGeneration && _loaded && _pageNumber == hitPage)
+                await PersistStartAsync(hit.TextOffset);
+            return;
+        }
+        await OpenPageAsync(hitPage, hit.TextOffset);
+        if (generation == _pageJumpGeneration && _loaded && _pageNumber == hitPage)
             await PersistStartAsync(hit.TextOffset);
     }
 
@@ -929,6 +1243,13 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         var generation = _pageJumpGeneration;
         await PersistPositionAsync(force: true);
         if (generation != _pageJumpGeneration || !_loaded) return;
+        if (IsContinuousMode && _ready && _continuousPages.ContainsKey(target))
+        {
+            await ScrollToLoadedContinuousPageAsync(target, offset: 0);
+            if (generation == _pageJumpGeneration && _loaded && _pageNumber == target)
+                await PersistStartAsync();
+            return;
+        }
         await OpenPageAsync(target);
         if (generation == _pageJumpGeneration && _loaded && _pageNumber == target)
             await PersistStartAsync();
@@ -975,14 +1296,30 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         var generation = _pageJumpGeneration;
         await PersistPositionAsync(force: true);
         if (generation != _pageJumpGeneration || !_loaded) return;
+        if (IsContinuousMode && _ready && _continuousPages.ContainsKey(bookmark.PageNumber))
+        {
+            await ScrollToLoadedContinuousPageAsync(bookmark.PageNumber, offset: 0);
+            if (generation == _pageJumpGeneration && _loaded && _pageNumber == bookmark.PageNumber)
+                await PersistStartAsync();
+            return;
+        }
         await OpenPageAsync(bookmark.PageNumber);
         if (generation == _pageJumpGeneration && _loaded && _pageNumber == bookmark.PageNumber)
             await PersistStartAsync();
     }
 
+    private (int PageNumber, PdfTextPage? Page, PdfOcrResult? Ocr) ResolvePageContext(int? preferredPage)
+    {
+        var pageNum = preferredPage is > 0 ? preferredPage.Value : _pageNumber;
+        if (IsContinuousMode && _continuousPages.TryGetValue(pageNum, out var entry))
+            return (pageNum, entry.Page, entry.Ocr);
+        return (pageNum, _pageData, _ocrResult);
+    }
+
     private async Task AddCommentAsync(TextWebInteraction.SelectionAnchor anchor)
     {
-        if (_book == null || _pageData == null) return;
+        var (targetPage, pageData, ocrResult) = ResolvePageContext(anchor.PageNumber);
+        if (_book == null || pageData == null) return;
         if (anchor.AnchorText.Length > 20000 || anchor.Quote.Length > 20000)
         {
             await NebulaDialog.ShowAlertAsync(this, "Fragmento extenso", "Selecciona un fragmento más corto para comentarlo.", "Cerrar");
@@ -997,21 +1334,21 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         var first = -1;
         var last = -1;
         var sum = 0;
-        for (var index = 0; index < _pageData.Text.Count; index++)
+        for (var index = 0; index < pageData.Text.Count; index++)
         {
-            var end = sum + _pageData.Text[index].Text.Length;
+            var end = sum + pageData.Text[index].Text.Length;
             if (first < 0 && anchor.Start < end) first = index;
             if (anchor.Start + anchor.Length <= end) { last = index; break; }
             sum = end;
         }
         if (first < 0) return;
-        if (last < 0) last = _pageData.Text.Count - 1;
-        var blocks = _pageData.Text.Skip(first).Take(last - first + 1).ToArray();
-        var precise = _ocrResult == null ? null : PdfOcrPageComposer.BoundsForRange(_ocrResult,
+        if (last < 0) last = pageData.Text.Count - 1;
+        var blocks = pageData.Text.Skip(first).Take(last - first + 1).ToArray();
+        var precise = ocrResult == null ? null : PdfOcrPageComposer.BoundsForRange(ocrResult,
             anchor.Start, anchor.Length);
         await _database.SaveFragmentCommentAsync(new FragmentComment
         {
-            BookId = _book.Id, Format = BookFormat.Pdf, PageNumber = _pageNumber,
+            BookId = _book.Id, Format = BookFormat.Pdf, PageNumber = targetPage,
             TextOffset = anchor.Start, Quote = anchor.Quote, AnchorText = anchor.AnchorText,
             Prefix = anchor.Prefix, Suffix = anchor.Suffix, Comment = comment.Trim(),
             PdfLeft = precise?.Left ?? blocks.Min(block => block.Left),
@@ -1020,18 +1357,19 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             PdfTop = precise?.Top ?? blocks.Max(block => block.Top)
         });
         await _selectionBar.ClearAsync();
-        await RefreshPageAnnotationsAsync();
+        await RefreshPageAnnotationsForSinglePageAsync(targetPage);
     }
 
     private async Task<TextHighlight?> FindOverlappingHighlightAsync(TextWebInteraction.SelectionAnchor anchor)
     {
         if (_book == null) return null;
+        var targetPage = anchor.PageNumber ?? _pageNumber;
         var highlights = (await _database.GetTextHighlightsAsync(_book.Id))
-            .Where(h => h.Format == BookFormat.Pdf && h.PageNumber == _pageNumber).ToList();
+            .Where(h => h.Format == BookFormat.Pdf && h.PageNumber == targetPage).ToList();
         if (highlights.Count == 0) return null;
-        var direct = PdfSelectionGeometry.FindOverlappingHighlight(highlights, _pageNumber, anchor.Start, anchor.Length);
+        var direct = PdfSelectionGeometry.FindOverlappingHighlight(highlights, targetPage, anchor.Start, anchor.Length);
         if (direct != null) return direct;
-        var bodyText = await TextWebInteraction.ReadBodyTextAsync(_web);
+        var bodyText = await TextWebInteraction.ReadBodyTextAsync(_web, IsContinuousMode ? targetPage : null);
         if (string.IsNullOrEmpty(bodyText)) return null;
         var selEnd = anchor.Start + anchor.Length;
         foreach (var hl in highlights)
@@ -1046,7 +1384,8 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
 
     private async Task HighlightSelectionAsync(TextWebInteraction.SelectionAnchor anchor, string colorKey)
     {
-        if (_book == null || _pageData == null) return;
+        var (targetPage, pageData, ocrResult) = ResolvePageContext(anchor.PageNumber);
+        if (_book == null || pageData == null) return;
         if (anchor.AnchorText.Length > 20000 || anchor.Quote.Length > 20000)
         {
             await NebulaDialog.ShowAlertAsync(this, "Fragmento extenso", "Selecciona un fragmento más corto para resaltarlo.", "Cerrar");
@@ -1058,7 +1397,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             existing.ColorKey = HighlightColors.Normalize(colorKey);
             existing.UpdatedAtUtc = DateTime.UtcNow;
             await _database.SaveTextHighlightAsync(existing);
-            await RefreshPageAnnotationsAsync();
+            await RefreshPageAnnotationsForSinglePageAsync(existing.PageNumber);
             return;
         }
 
@@ -1066,10 +1405,10 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         try
         {
             PdfPageTextMap? map = null;
-            if (_ocrResult != null)
-                map = PdfPageTextMap.FromOcr(_pageData.Width, _pageData.Height, _ocrResult);
+            if (ocrResult != null)
+                map = PdfPageTextMap.FromOcr(pageData.Width, pageData.Height, ocrResult);
             else if (_extractor != null)
-                map = await Task.Run(() => _extractor.ExtractTextMap(_pageNumber));
+                map = await Task.Run(() => _extractor.ExtractTextMap(targetPage));
             if (map is { Words.Count: > 0 })
             {
                 var located = FragmentCommentAnchor.LocateRange(map.Text, anchor.Start,
@@ -1093,18 +1432,18 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             var first = -1;
             var last = -1;
             var sum = 0;
-            for (var index = 0; index < _pageData.Text.Count; index++)
+            for (var index = 0; index < pageData.Text.Count; index++)
             {
-                var end = sum + _pageData.Text[index].Text.Length;
+                var end = sum + pageData.Text[index].Text.Length;
                 if (first < 0 && anchor.Start < end) first = index;
                 if (anchor.Start + anchor.Length <= end) { last = index; break; }
                 sum = end;
             }
             if (first >= 0)
             {
-                if (last < 0) last = _pageData.Text.Count - 1;
-                var blocks = _pageData.Text.Skip(first).Take(last - first + 1).ToArray();
-                var precise = _ocrResult == null ? null : PdfOcrPageComposer.BoundsForRange(_ocrResult,
+                if (last < 0) last = pageData.Text.Count - 1;
+                var blocks = pageData.Text.Skip(first).Take(last - first + 1).ToArray();
+                var precise = ocrResult == null ? null : PdfOcrPageComposer.BoundsForRange(ocrResult,
                     anchor.Start, anchor.Length);
                 left = precise?.Left ?? blocks.Min(b => b.Left);
                 bottom = precise?.Bottom ?? blocks.Min(b => b.Bottom);
@@ -1117,7 +1456,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
         {
             BookId = _book.Id,
             Format = BookFormat.Pdf,
-            PageNumber = _pageNumber,
+            PageNumber = targetPage,
             TextOffset = anchor.Start,
             Quote = anchor.Quote,
             AnchorText = anchor.AnchorText,
@@ -1130,25 +1469,43 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             PdfRight = right,
             PdfTop = top
         });
-        await RefreshPageAnnotationsAsync();
+        await RefreshPageAnnotationsForSinglePageAsync(targetPage);
     }
 
     private async Task DeleteHighlightAsync(TextHighlight highlight)
     {
         if (_book == null) return;
         await _database.DeleteTextHighlightAsync(_book.Id, highlight.Id);
-        await RefreshPageAnnotationsAsync();
+        await RefreshPageAnnotationsForSinglePageAsync(highlight.PageNumber);
     }
 
     private async Task RefreshPageAnnotationsAsync()
     {
         if (!_ready || _book == null) return;
-        var bodyText = await TextWebInteraction.ReadBodyTextAsync(_web);
+        if (IsContinuousMode && _continuousPages.Count > 0)
+        {
+            foreach (var pageNum in _continuousPages.Keys.ToArray())
+            {
+                await RefreshPageAnnotationsForSinglePageAsync(pageNum);
+            }
+        }
+        else
+        {
+            await RefreshPageAnnotationsForSinglePageAsync(_pageNumber);
+        }
+        await UpdateDrawingNoticeBannerAsync();
+    }
+
+    private async Task RefreshPageAnnotationsForSinglePageAsync(int pageNumber)
+    {
+        if (!_ready || _book == null) return;
+        int? scopePage = IsContinuousMode ? pageNumber : null;
+        var bodyText = await TextWebInteraction.ReadBodyTextAsync(_web, scopePage);
         if (string.IsNullOrEmpty(bodyText)) return;
 
         var spans = new List<TextWebInteraction.WebHighlightSpan>();
         var highlights = (await _database.GetTextHighlightsAsync(_book.Id))
-            .Where(h => h.Format == BookFormat.Pdf && h.PageNumber == _pageNumber);
+            .Where(h => h.Format == BookFormat.Pdf && h.PageNumber == pageNumber);
         foreach (var hl in highlights)
         {
             var range = FragmentCommentAnchor.LocateRange(bodyText, hl);
@@ -1160,7 +1517,7 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
             }
         }
         var comments = (await _database.GetFragmentCommentsAsync(_book.Id))
-            .Where(c => c.Format == BookFormat.Pdf && c.PageNumber == _pageNumber);
+            .Where(c => c.Format == BookFormat.Pdf && c.PageNumber == pageNumber);
         foreach (var note in comments)
         {
             var range = FragmentCommentAnchor.LocateRange(bodyText, note.TextOffset,
@@ -1171,7 +1528,16 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
                     note.Id, range.Value.Offset, range.Value.Length, "", IsComment: true));
             }
         }
-        await TextWebInteraction.RenderAnnotationsAsync(_web, spans);
+        await TextWebInteraction.RenderAnnotationsAsync(_web, spans, scopePage);
+    }
+
+    private async Task UpdateDrawingNoticeBannerAsync()
+    {
+        if (_book == null || _pageNumber < 1)
+        {
+            _drawingNoticeBanner.IsVisible = false;
+            return;
+        }
         var pageDrawing = await _database.GetPdfPageDrawingAsync(_book.Id, _pageNumber);
         if (pageDrawing is { StrokeCount: > 0 })
         {
@@ -1346,15 +1712,19 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
     private async Task<(int Offset, double Fraction)> ReadPositionAsync(bool force = false)
     {
         if (!_ready) return (_pendingOffset, _pendingFraction);
+        var rootExpr = IsContinuousMode
+            ? $"document.querySelector('section.nebula-pdf-page[data-page=\"{_pageNumber}\"]')||document.body"
+            : "document.body";
         var script = "(() => {const y=window.scrollY||document.documentElement.scrollTop||document.body.scrollTop||0;" +
             "const yKey=Math.round(y);" +
-            (force ? "" : "if(window.__nebulaLastPosY===yKey&&window.__nebulaLastPosVal){return window.__nebulaLastPosVal;}") +
-            "const h=Math.max(0,Math.max(document.documentElement.scrollHeight,document.body.scrollHeight)-innerHeight);" +
-            "const fraction=h>0?Math.min(1,Math.max(0,y/h)):0;" +
+            $"const root={rootExpr};" +
+            (force ? "" : "if(window.__nebulaLastPosY===yKey&&window.__nebulaLastPosRoot===root&&window.__nebulaLastPosVal){return window.__nebulaLastPosVal;}") +
+            "let fraction=0;if(root===document.body){const h=Math.max(0,Math.max(document.documentElement.scrollHeight,document.body.scrollHeight)-innerHeight);fraction=h>0?Math.min(1,Math.max(0,y/h)):0;}" +
+            "else{const r=root.getBoundingClientRect();const h=Math.max(1,r.height);fraction=Math.min(1,Math.max(0,(-r.top)/h));}" +
             "const caret=document.caretRangeFromPoint?.(innerWidth/2,24)||document.caretPositionFromPoint?.(innerWidth/2,24);" +
             "let offset=0;if(caret){const target=caret.startContainer||caret.offsetNode;const inner=caret.startOffset??caret.offset??0;" +
-            "let sum=0;const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);while(walk.nextNode()){if(walk.currentNode===target){offset=sum+inner;break;}sum+=walk.currentNode.length;}}" +
-            "const res=offset+':'+fraction;window.__nebulaLastPosY=yKey;window.__nebulaLastPosVal=res;return res;})()";
+            "if(root.contains(target)){let sum=0;const walk=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);while(walk.nextNode()){if(walk.currentNode===target){offset=sum+inner;break;}sum+=walk.currentNode.length;}}}" +
+            "const res=offset+':'+fraction;window.__nebulaLastPosY=yKey;window.__nebulaLastPosRoot=root;window.__nebulaLastPosVal=res;return res;})()";
         try
         {
             var parts = (await _web.EvaluateJavaScriptAsync(script))?.Trim('"', ' ').Split(':');
@@ -1368,12 +1738,18 @@ public sealed class PdfAdaptiveReaderPage : ContentPage, IQueryAttributable
 
     private async Task RestorePositionAsync(int offset, double fraction)
     {
-        var script = $"(() => {{window.__nebulaLastPosY=null;window.__nebulaLastPosVal=null;const targetOffset={Math.Max(0, offset)};const fraction={fraction.ToString(CultureInfo.InvariantCulture)};" +
-            "if(targetOffset>0){let sum=0;const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);" +
+        var rootExpr = IsContinuousMode
+            ? $"document.querySelector('section.nebula-pdf-page[data-page=\"{_pageNumber}\"]')||document.body"
+            : "document.body";
+        var script = $"(() => {{window.__nebulaLastPosY=null;window.__nebulaLastPosVal=null;const root={rootExpr};" +
+            $"const targetOffset={Math.Max(0, offset)};const fraction={fraction.ToString(CultureInfo.InvariantCulture)};" +
+            "if(targetOffset>0){let sum=0;const walk=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);" +
             "while(walk.nextNode()){const node=walk.currentNode;if(sum+node.length>=targetOffset){" +
             "const range=document.createRange();range.setStart(node,Math.min(node.length,targetOffset-sum));" +
             "range.collapse(true);const rect=range.getBoundingClientRect();window.scrollTo(0,rect.top+window.scrollY-24);return true;}sum+=node.length;}}" +
-            "window.scrollTo(0,fraction*Math.max(0,document.documentElement.scrollHeight-innerHeight));return true;})()";
+            "if(root===document.body){window.scrollTo(0,fraction*Math.max(0,document.documentElement.scrollHeight-innerHeight));return true;}" +
+            "const rect=root.getBoundingClientRect();const top=rect.top+window.scrollY-16;" +
+            "window.scrollTo(0,Math.max(0,top+fraction*Math.max(0,rect.height-innerHeight*0.3)));return true;})()";
         try { await _web.EvaluateJavaScriptAsync(script); }
         catch { /* The page remains readable if the WebView cannot restore its exact position. */ }
     }

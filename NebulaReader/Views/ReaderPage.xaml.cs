@@ -205,6 +205,7 @@ public partial class ReaderPage : ContentPage
             or nameof(ReaderViewModel.LayoutMode)
             or nameof(ReaderViewModel.IsCoverSoloInDoublePage)
             or nameof(ReaderViewModel.IsSmartCropMarginsEnabled)
+            or nameof(ReaderViewModel.IsPreserveImagesInFilterEnabled)
             or nameof(ReaderViewModel.VisualFilter))
         {
             if (ViewModel?.IsContinuousVertical != true)
@@ -233,7 +234,7 @@ public partial class ReaderPage : ContentPage
                 if (!AppLifetime.IsShuttingDown)
                 {
                     ResetPdfDrawingCacheIfBookChanged();
-                    if (ViewModel?.CurrentBook?.Format == BookFormat.Pdf)
+                    if (ViewModel?.SupportsVisualAnnotations == true)
                         EnsurePageDrawingLoaded(ViewModel.CurrentPageIndex + 1);
                     SyncPdfDrawingToolbarUi();
                     await RefreshPdfTextPageAsync();
@@ -368,8 +369,7 @@ public partial class ReaderPage : ContentPage
         PdfSearchHost.Margin = new Thickness(8 + safe.Left, (isCompactHeight ? 58 : 72) + safe.Top, 8 + safe.Right, 0);
         PdfNotesHost.Margin = new Thickness(16 + safe.Left, (isCompactHeight ? 62 : 76) + safe.Top, 16 + safe.Right, 92 + safe.Bottom);
         PdfOcrBanner.Margin = new Thickness(12 + safe.Left, 0, 12 + safe.Right, (isCompactHeight ? 128 : 176) + safe.Bottom);
-        if (PdfDrawingToolbar != null)
-            PdfDrawingToolbar.Margin = new Thickness(10 + safe.Left, 0, 10 + safe.Right, 12 + safe.Bottom);
+        UpdateDrawingToolbarLayout(width, height);
         UnlockButton.Margin = new Thickness(0, 0, 20 + safe.Right, 20 + safe.Bottom);
         var thumbnailSpan = ResponsiveLayout.GetColumnCount(width - safe.Left - safe.Right - 30, 140, 10, 8);
         if (ThumbnailGridLayout.Span != thumbnailSpan)

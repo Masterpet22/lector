@@ -167,6 +167,7 @@ public class DeliveryFiveTests
         public event EventHandler? SettingsChanged { add { } remove { } }
         public bool NightReadingModeEnabled { get; set; }
         public ReaderVisualFilter VisualFilter { get; set; }
+        public bool PreserveImagesInFilter { get; set; }
         public bool RightToLeftMangaMode { get; set; }
         public bool ContinuousVerticalScroll { get; set; }
         public bool DoublePageSpreadEnabled { get; set; }

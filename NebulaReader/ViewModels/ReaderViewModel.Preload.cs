@@ -37,6 +37,27 @@ public partial class ReaderViewModel
     public float? TryGetKnownAspectRatio(int pageIndex) =>
         _pageAspectRatios.TryGetValue(pageIndex, out var ratio) ? ratio : null;
 
+    /// <summary>
+    /// Decodifica una página del libro actual a un SKBitmap acotado para OCR local (CBZ, CBR, CB7, CBT o PDF).
+    /// </summary>
+    public async Task<SKBitmap?> DecodePageForOcrAsync(int pageIndex, int maxDimensionPx, CancellationToken ct = default)
+    {
+        var source = _bookSource;
+        if (source == null || pageIndex < 0 || pageIndex >= source.PageCount)
+        {
+            return null;
+        }
+
+        if (source is PdfBookSource pdfSource)
+        {
+            return await pdfSource.GetPageBitmapAsync(pageIndex, maxDimensionPx, ct).ConfigureAwait(false);
+        }
+
+        await using var stream = await source.GetPageStreamAsync(pageIndex, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return await Task.Run(() => DecodeAndScaleSafe(stream, maxDimensionPx), ct).ConfigureAwait(false);
+    }
+
     public SKRect GetNormalizedSmartCropRect(int pageIndex, SKBitmap bitmap)
     {
         if (!IsSmartCropMarginsEnabled)

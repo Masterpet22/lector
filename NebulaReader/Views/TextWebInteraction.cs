@@ -11,9 +11,12 @@ namespace NebulaReader.Views;
 internal static class TextWebInteraction
 {
     public const string ImmersiveToggleUrl = "nebula-ui://toggle-chrome";
+    public const string ContinuousNeedNextUrl = "nebula-ui://continuous-next";
+    public const string ContinuousNeedPrevUrl = "nebula-ui://continuous-prev";
+    public const string ContinuousActivePagePrefix = "nebula-ui://continuous-page/";
 
     public sealed record SelectionAnchor(int Start, int Length, string Quote, string AnchorText,
-        string Prefix, string Suffix);
+        string Prefix, string Suffix, int? PageNumber = null);
 
     public static async Task InstallImmersiveTapHandlerAsync(WebView web)
     {
@@ -93,13 +96,15 @@ internal static class TextWebInteraction
     {
         const string script = "(() => {const s=window.getSelection();if(!s||s.isCollapsed||!s.rangeCount)return '';" +
             "const r=s.getRangeAt(0);if(r.startContainer.nodeType!==3||r.endContainer.nodeType!==3)return '';" +
-            "let start=-1,end=-1,sum=0;const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);" +
+            "const sec=r.startContainer.parentElement?.closest?.('section.nebula-pdf-page[data-page]')||null;" +
+            "const root=sec||document.body;const pageNum=sec?parseInt(sec.dataset.page,10):null;" +
+            "let start=-1,end=-1,sum=0;const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);" +
             "while(w.nextNode()){const n=w.currentNode;if(n===r.startContainer)start=sum+r.startOffset;" +
             "if(n===r.endContainer)end=sum+r.endOffset;sum+=n.length;}" +
-            "if(start<0||end<=start)return '';const full=document.body.textContent||'';" +
+            "if(start<0||end<=start)return '';const full=root.textContent||'';" +
             "return encodeURIComponent(JSON.stringify({Start:start,Length:end-start,Quote:s.toString()," +
             "AnchorText:full.slice(start,end),Prefix:full.slice(Math.max(0,start-48),start)," +
-            "Suffix:full.slice(end,end+48)}));})()";
+            "Suffix:full.slice(end,end+48),PageNumber:Number.isFinite(pageNum)?pageNum:null}));})()";
         try
         {
             var encoded = (await web.EvaluateJavaScriptAsync(script))?.Trim('"', ' ');
@@ -110,12 +115,15 @@ internal static class TextWebInteraction
         catch { return null; }
     }
 
-    public static async Task<string> ReadBodyTextAsync(WebView web)
+    public static async Task<string> ReadBodyTextAsync(WebView web, int? pageNumber = null)
     {
         try
         {
+            var rootExpr = pageNumber is > 0
+                ? $"document.querySelector('section.nebula-pdf-page[data-page=\"{pageNumber.Value}\"]')"
+                : "document.body";
             var encoded = (await web.EvaluateJavaScriptAsync(
-                "encodeURIComponent(document.body?.textContent||'')"))?.Trim('"', ' ');
+                $"encodeURIComponent(({rootExpr})?.textContent||'')"))?.Trim('"', ' ');
             return string.IsNullOrEmpty(encoded) ? "" : Uri.UnescapeDataString(encoded);
         }
         catch { return ""; }
@@ -139,9 +147,10 @@ internal static class TextWebInteraction
     }
 
     /// <summary>
-    /// Re-renders persistent highlight and comment marks in the DOM without changing document.body.textContent offsets.
+    /// Re-renders persistent highlight and comment marks in the DOM without changing textContent offsets.
+    /// When pageNumber is provided, scopes unwrapping and rendering to that continuous-mode section.
     /// </summary>
-    public static async Task RenderAnnotationsAsync(WebView web, IReadOnlyList<WebHighlightSpan> spans)
+    public static async Task RenderAnnotationsAsync(WebView web, IReadOnlyList<WebHighlightSpan> spans, int? pageNumber = null)
     {
         var payload = JsonSerializer.Serialize(spans.Select(s => new
         {
@@ -151,13 +160,16 @@ internal static class TextWebInteraction
             bg = s.CssBackground,
             comment = s.IsComment
         }));
-        var script = $"(() => {{const items={payload};" +
-            "const unwrap=(sel)=>{document.querySelectorAll(sel).forEach(m=>{const p=m.parentNode;if(!p)return;" +
+        var rootExpr = pageNumber is > 0
+            ? $"document.querySelector('section.nebula-pdf-page[data-page=\"{pageNumber.Value}\"]')"
+            : "document.body";
+        var script = $"(() => {{const root={rootExpr};if(!root)return true;const items={payload};" +
+            "const unwrap=(sel)=>{root.querySelectorAll(sel).forEach(m=>{const p=m.parentNode;if(!p)return;" +
             "while(m.firstChild)p.insertBefore(m.firstChild,m);p.removeChild(m);p.normalize();});};" +
             "unwrap('mark.nebula-highlight');unwrap('mark.nebula-comment');" +
             "if(!items.length)return true;" +
             "for(const item of items){if(item.end<=item.start)continue;" +
-            "const nodes=[];let sum=0;const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);" +
+            "const nodes=[];let sum=0;const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);" +
             "let n;while((n=w.nextNode())){const next=sum+n.length;" +
             "if(next>item.start&&sum<item.end){const st=Math.max(0,item.start-sum);const en=Math.min(n.length,item.end-sum);" +
             "if(en>st)nodes.push([n,st,en]);}sum=next;if(sum>=item.end)break;}" +
@@ -173,10 +185,13 @@ internal static class TextWebInteraction
         catch { /* Document remains readable even if WebView is navigating away. */ }
     }
 
-    public static async Task HighlightAsync(WebView web, int offset, int length)
+    public static async Task HighlightAsync(WebView web, int offset, int length, int? pageNumber = null)
     {
-        var script = $"(() => {{const start={Math.Max(0, offset)},end={Math.Max(0, offset + length)};" +
-            "const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let node,sum=0,first=null,last=null;" +
+        var rootExpr = pageNumber is > 0
+            ? $"document.querySelector('section.nebula-pdf-page[data-page=\"{pageNumber.Value}\"]')"
+            : "document.body";
+        var script = $"(() => {{const root={rootExpr};if(!root)return false;const start={Math.Max(0, offset)},end={Math.Max(0, offset + length)};" +
+            "const walk=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let node,sum=0,first=null,last=null;" +
             "while((node=walk.nextNode())){const next=sum+node.length;" +
             "if(first===null&&start<next)first=[node,start-sum];" +
             "if(first!==null&&end<=next){last=[node,Math.max(0,end-sum)];break;}sum=next;}" +
@@ -313,10 +328,9 @@ internal sealed class TextSelectionBar : ContentView
                 HeightRequest = 44,
                 MinimumWidthRequest = 44,
                 MinimumHeightRequest = 44,
-                Padding = 0,
-                BackgroundColor = Colors.Transparent,
-                BorderWidth = 0
+                CornerRadius = 22
             };
+            NebulaTheme.ApplyOverlayHitStyle(hitButton);
             SemanticProperties.SetDescription(hitButton, $"Resaltar en {colorOpt.Label}");
             ToolTipProperties.SetText(hitButton, $"Resaltar en {colorOpt.Label}");
             hitButton.Clicked += async (_, _) =>

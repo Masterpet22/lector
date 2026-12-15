@@ -6,6 +6,44 @@ namespace NebulaReader.Services;
 /// <summary>Styles only HTML text and the reader canvas; image and SVG pixels stay unchanged.</summary>
 public static class ReadingTextStyle
 {
+    public const byte DarkCanvasR = 0x12;
+    public const byte DarkCanvasG = 0x10;
+    public const byte DarkCanvasB = 0x18;
+
+    public const byte DarkTextR = 0xEA;
+    public const byte DarkTextG = 0xE5;
+    public const byte DarkTextB = 0xF1;
+
+    /// <summary>
+    /// Matriz de color 4x5 (SkiaSharp) que aplica el mismo tema oscuro del lector de texto adaptado
+    /// (#121018 fondo / #EAE5F1 texto) a páginas renderizadas (PDF original, cómic y manga),
+    /// invirtiendo la luminosidad mientras preserva el matiz de los colores.
+    /// </summary>
+    public static float[] BuildDarkPageColorMatrix()
+    {
+        const float bgR = DarkCanvasR / 255f;
+        const float bgG = DarkCanvasG / 255f;
+        const float bgB = DarkCanvasB / 255f;
+        const float txtR = DarkTextR / 255f;
+        const float txtG = DarkTextG / 255f;
+        const float txtB = DarkTextB / 255f;
+
+        const float spanR = txtR - bgR;
+        const float spanG = txtG - bgG;
+        const float spanB = txtB - bgB;
+
+        const float diag = 1f / 3f;
+        const float offDiag = -2f / 3f;
+
+        return
+        [
+            spanR * diag,    spanR * offDiag, spanR * offDiag, 0f, txtR,
+            spanG * offDiag, spanG * diag,    spanG * offDiag, 0f, txtG,
+            spanB * offDiag, spanB * offDiag, spanB * diag,    0f, txtB,
+            0f,              0f,              0f,              1f, 0f
+        ];
+    }
+
     public static string GetThemeLabel(TextReaderTheme theme) => theme switch
     {
         TextReaderTheme.Dark => "Oscuro",

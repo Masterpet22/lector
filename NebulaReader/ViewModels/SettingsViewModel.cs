@@ -22,6 +22,7 @@ public partial class SettingsViewModel : BaseViewModel
     private readonly IPlayIntegrityService _playIntegrityService;
     private readonly IPlayIntegrityCoordinator _playIntegrityCoordinator;
     private readonly IPlayIntegrityRemediationFlow _playIntegrityRemediationFlow;
+    private readonly bool _isInitializing;
 
     public bool ShowSecurityIntegritySection => OperatingSystem.IsAndroid();
 
@@ -162,16 +163,19 @@ public partial class SettingsViewModel : BaseViewModel
 
     partial void OnSelectedTextThemeIndexChanged(int value)
     {
+        if (_isInitializing) return;
         if (value is >= 0 and <= 2) _settingsService.DefaultTextTheme = (TextReaderTheme)value;
     }
 
     partial void OnSelectedTextLineSpacingIndexChanged(int value)
     {
+        if (_isInitializing) return;
         if (value is >= 0 and <= 2) _settingsService.DefaultTextLineSpacing = (TextLineSpacing)value;
     }
 
     partial void OnSelectedTextMarginsIndexChanged(int value)
     {
+        if (_isInitializing) return;
         if (value is >= 0 and <= 2) _settingsService.DefaultTextHorizontalMargins = (TextHorizontalMargins)value;
     }
 
@@ -197,12 +201,16 @@ public partial class SettingsViewModel : BaseViewModel
 
     partial void OnSelectedTextFontIndexChanged(int value)
     {
+        if (_isInitializing) return;
         if (value >= 0 && value < TextFontCatalog.Options.Count)
             _settingsService.DefaultTextFontFamily = TextFontCatalog.FamilyAt(value);
     }
 
-    partial void OnDefaultTextSizeChanged(double value) =>
+    partial void OnDefaultTextSizeChanged(double value)
+    {
+        if (_isInitializing) return;
         _settingsService.DefaultTextFontPercent = (int)Math.Round(value / 10) * 10;
+    }
 
     public void ResetTextDefaults()
     {
@@ -223,6 +231,9 @@ public partial class SettingsViewModel : BaseViewModel
     public partial bool OledWarmDimEnabled { get; set; }
 
     [ObservableProperty]
+    public partial bool PreserveImagesInFilter { get; set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ReadingDirectionIcon))]
     public partial bool RightToLeftMangaMode { get; set; }
 
@@ -232,17 +243,17 @@ public partial class SettingsViewModel : BaseViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LayoutModeIcon))]
     [NotifyPropertyChangedFor(nameof(SelectedLayoutModeLabel))]
-    public partial int SelectedLayoutModeIndex { get; set; }
+    public partial int SelectedLayoutModeIndex { get; set; } = 2;
 
-    public string SelectedLayoutModeLabel => LayoutModeOptions.ElementAtOrDefault(SelectedLayoutModeIndex) ?? LayoutModeOptions[0];
+    public string SelectedLayoutModeLabel => LayoutModeOptions.ElementAtOrDefault(SelectedLayoutModeIndex) ?? LayoutModeOptions[2];
 
     // MAUI rasteriza los SVG a recursos .png para cada densidad; el origen es vectorial.
     public string ReadingDirectionIcon => RightToLeftMangaMode ? "nebula_direction_manga.png" : "nebula_direction_comic.png";
     public string LayoutModeIcon => SelectedLayoutModeIndex switch
     {
         0 => "nebula_layout_single.png",
-        2 => "nebula_layout_continuous.png",
-        _ => "nebula_layout_spread.png"
+        1 => "nebula_layout_spread.png",
+        _ => "nebula_layout_continuous.png"
     };
 
     [ObservableProperty]
@@ -269,6 +280,7 @@ public partial class SettingsViewModel : BaseViewModel
         IPlayIntegrityCoordinator playIntegrityCoordinator,
         IPlayIntegrityRemediationFlow playIntegrityRemediationFlow)
     {
+        _isInitializing = true;
         _librarySyncService = librarySyncService;
         _playIntegrityService = playIntegrityService;
         _playIntegrityCoordinator = playIntegrityCoordinator;
@@ -290,6 +302,7 @@ public partial class SettingsViewModel : BaseViewModel
         NightReadingModeEnabled = _settingsService.VisualFilter == ReaderVisualFilter.NightInvert;
         SepiaFilterEnabled = _settingsService.VisualFilter == ReaderVisualFilter.Sepia;
         OledWarmDimEnabled = _settingsService.VisualFilter == ReaderVisualFilter.OledWarmDim;
+        PreserveImagesInFilter = _settingsService.PreserveImagesInFilter;
         RightToLeftMangaMode = _settingsService.RightToLeftMangaMode;
         VolumeButtonNavigationEnabled = _settingsService.VolumeButtonNavigationEnabled;
         SelectedLayoutModeIndex = _settingsService.LayoutMode switch
@@ -297,7 +310,7 @@ public partial class SettingsViewModel : BaseViewModel
             ReaderLayoutMode.SinglePage => 0,
             ReaderLayoutMode.DoublePage => 1,
             ReaderLayoutMode.ContinuousVertical => 2,
-            _ => 1
+            _ => 2
         };
         SelectedPageFitModeIndex = _settingsService.PageFitMode switch
         {
@@ -311,6 +324,7 @@ public partial class SettingsViewModel : BaseViewModel
         InterfaceScalePercent = InterfaceScaleSettings.Read(Android.App.Application.Context);
 #endif
         _fullScreenService.FullScreenChanged += OnFullScreenChanged;
+        _isInitializing = false;
         ReloadImportedFolders();
     }
 
@@ -500,6 +514,7 @@ public partial class SettingsViewModel : BaseViewModel
 
     partial void OnNightReadingModeEnabledChanged(bool value)
     {
+        if (_isInitializing) return;
         if (value)
         {
             SepiaFilterEnabled = false;
@@ -514,6 +529,7 @@ public partial class SettingsViewModel : BaseViewModel
 
     partial void OnSepiaFilterEnabledChanged(bool value)
     {
+        if (_isInitializing) return;
         if (value)
         {
             NightReadingModeEnabled = false;
@@ -528,6 +544,7 @@ public partial class SettingsViewModel : BaseViewModel
 
     partial void OnOledWarmDimEnabledChanged(bool value)
     {
+        if (_isInitializing) return;
         if (value)
         {
             NightReadingModeEnabled = false;
@@ -540,23 +557,39 @@ public partial class SettingsViewModel : BaseViewModel
         }
     }
 
-    partial void OnRightToLeftMangaModeChanged(bool value) => _settingsService.RightToLeftMangaMode = value;
+    partial void OnPreserveImagesInFilterChanged(bool value)
+    {
+        if (_isInitializing) return;
+        _settingsService.PreserveImagesInFilter = value;
+    }
 
-    partial void OnVolumeButtonNavigationEnabledChanged(bool value) => _settingsService.VolumeButtonNavigationEnabled = value;
+    partial void OnRightToLeftMangaModeChanged(bool value)
+    {
+        if (_isInitializing) return;
+        _settingsService.RightToLeftMangaMode = value;
+    }
+
+    partial void OnVolumeButtonNavigationEnabledChanged(bool value)
+    {
+        if (_isInitializing) return;
+        _settingsService.VolumeButtonNavigationEnabled = value;
+    }
 
     partial void OnSelectedLayoutModeIndexChanged(int value)
     {
+        if (_isInitializing) return;
         _settingsService.LayoutMode = value switch
         {
             0 => ReaderLayoutMode.SinglePage,
             1 => ReaderLayoutMode.DoublePage,
             2 => ReaderLayoutMode.ContinuousVertical,
-            _ => ReaderLayoutMode.DoublePage
+            _ => ReaderLayoutMode.ContinuousVertical
         };
     }
 
     partial void OnSelectedPageFitModeIndexChanged(int value)
     {
+        if (_isInitializing) return;
         _settingsService.PageFitMode = value switch
         {
             0 => PageFitMode.FitPage,
@@ -568,6 +601,7 @@ public partial class SettingsViewModel : BaseViewModel
 
     partial void OnIsFullScreenChanged(bool value)
     {
+        if (_isInitializing) return;
         _fullScreenService.SetFullScreen(value);
     }
 

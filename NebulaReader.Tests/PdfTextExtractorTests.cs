@@ -441,4 +441,42 @@ public sealed class PdfTextExtractorTests
         Assert.True(html.IndexOf("<img", StringComparison.Ordinal) <
             html.IndexOf("Map caption - Page 7", StringComparison.Ordinal), html);
     }
+
+    [Fact]
+    public void ContinuousAdaptiveDocumentBuildsMultiPageStreamAndWiresScrollMode()
+    {
+        var page1 = new PdfTextPage(1, 595, 842, [new PdfTextElement("Inicio del capítulo uno", 40, 700, 500, 720)], []);
+        var page2 = new PdfTextPage(2, 595, 842, [new PdfTextElement("Continuación en página dos", 40, 700, 500, 720)], []);
+        var prefs = new BookReaderPreferences
+        {
+            LayoutMode = ReaderLayoutMode.ContinuousVertical,
+            TextTheme = TextReaderTheme.Dark,
+            TextNightMode = true
+        };
+
+        var html = PdfAdaptiveHtmlBuilder.BuildContinuousDocument([page1, page2], prefs);
+        Assert.Contains("font-src data:;", html);
+        Assert.Contains("#121018", html);
+        Assert.Contains("#eae5f1", html);
+        Assert.Contains("<div id='nebula-stream'>", html);
+        Assert.Contains("<section class='nebula-pdf-page' data-page='1'", html);
+        Assert.DoesNotContain("data-divider-page='1'", html);
+        Assert.Contains("<div class='nebula-page-divider' data-divider-page='2'>Página 2</div><section class='nebula-pdf-page' data-page='2'", html);
+        var decodedHtml = System.Net.WebUtility.HtmlDecode(html);
+        Assert.True(decodedHtml.IndexOf("Inicio del capítulo uno", StringComparison.Ordinal) <
+            decodedHtml.IndexOf("Continuación en página dos", StringComparison.Ordinal));
+
+        var fragment3 = PdfAdaptiveHtmlBuilder.BuildContinuousPageFragment(
+            new PdfTextPage(3, 595, 842, [new PdfTextElement("Tercera página", 40, 700, 500, 720)], []));
+        Assert.Contains("data-divider-page='3'", fragment3);
+        Assert.Contains("<section class='nebula-pdf-page' data-page='3'", fragment3);
+        Assert.Contains("Tercera página", System.Net.WebUtility.HtmlDecode(fragment3));
+
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+        var adaptiveCs = File.ReadAllText(Path.Combine(repoRoot, "NebulaReader", "Views", "PdfAdaptiveReaderPage.cs"));
+        Assert.Contains("IsContinuousMode => _preferences.LayoutMode == ReaderLayoutMode.ContinuousVertical", adaptiveCs);
+        Assert.Contains("AppendNextContinuousPageAsync", adaptiveCs);
+        Assert.Contains("PrependPrevContinuousPageAsync", adaptiveCs);
+        Assert.Contains("ToggleReadingLayoutModeAsync", adaptiveCs);
+    }
 }

@@ -158,10 +158,9 @@ public partial class ReaderPage
                 HeightRequest = 44,
                 MinimumWidthRequest = 44,
                 MinimumHeightRequest = 44,
-                Padding = 0,
-                BackgroundColor = Colors.Transparent,
-                BorderWidth = 0
+                CornerRadius = 22
             };
+            NebulaTheme.ApplyOverlayHitStyle(hitButton);
             SemanticProperties.SetDescription(hitButton, $"Resaltar en {colorOption.Label}");
             ToolTipProperties.SetText(hitButton, $"Resaltar en {colorOption.Label}");
             hitButton.Clicked += async (_, _) => await ApplyPdfHighlightColorAsync(colorOption.Key);
@@ -203,9 +202,11 @@ public partial class ReaderPage
         UpdatePdfOcrControls();
     }
 
+    private const double ComicOcrPageDimension = 1000.0;
+
     private void OnPdfSearchClicked(object? sender, EventArgs e)
     {
-        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf || _pdfSearchPanel == null) return;
+        if (ViewModel?.SupportsVisualAnnotations != true || _pdfSearchPanel == null) return;
         ClearPdfSelection();
         ViewModel.IsReadingOptionsVisible = false;
         ViewModel.IsNavigationOverlayVisible = false;
@@ -217,7 +218,7 @@ public partial class ReaderPage
 
     private async void OnPdfNotesClicked(object? sender, EventArgs e)
     {
-        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf || _pdfNotesPanel == null) return;
+        if (ViewModel?.SupportsVisualAnnotations != true || _pdfNotesPanel == null) return;
         ClearPdfSelection();
         ViewModel.IsReadingOptionsVisible = false;
         ViewModel.IsNavigationOverlayVisible = false;
@@ -229,7 +230,7 @@ public partial class ReaderPage
 
     private async void OnPdfRecognizePageClicked(object? sender, EventArgs e)
     {
-        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf) return;
+        if (ViewModel?.SupportsVisualAnnotations != true) return;
         ClearPdfSelection();
         ViewModel.IsReadingOptionsVisible = false;
         await RecognizePdfAsync(document: false);
@@ -237,7 +238,7 @@ public partial class ReaderPage
 
     private async void OnPdfRecognizeDocumentClicked(object? sender, EventArgs e)
     {
-        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf) return;
+        if (ViewModel?.SupportsVisualAnnotations != true) return;
         ClearPdfSelection();
         ViewModel.IsReadingOptionsVisible = false;
         await RecognizePdfAsync(document: true);
@@ -251,7 +252,7 @@ public partial class ReaderPage
     private async Task RefreshPdfTextPageAsync()
     {
         var generation = ++_pdfTextGeneration;
-        if (ViewModel?.CurrentBook is not { Format: BookFormat.Pdf } book)
+        if (ViewModel?.CurrentBook is not { } book || !book.Format.IsVisualReaderFormat())
         {
             _pdfTextMap = null;
             _pdfComments = [];
@@ -276,28 +277,50 @@ public partial class ReaderPage
         UpdatePdfOcrControls();
         try
         {
-            using var extractor = await PdfTextExtractor.OpenAsync(book.FilePath);
-            var (native, extractedLinks) = await Task.Run(() =>
-            {
-                var extractedMap = extractor.ExtractTextMap(pageNumber);
-                var pageLinks = extractor.ExtractLinks(pageNumber, extractedMap);
-                return (extractedMap, pageLinks);
-            });
-            var map = native;
+            PdfPageTextMap? map;
+            IReadOnlyList<PdfDocumentLink> extractedLinks;
             var hasOcr = false;
-            if (NeedsPdfRecognition(native))
+
+            if (book.Format == BookFormat.Pdf)
             {
+                using var extractor = await PdfTextExtractor.OpenAsync(book.FilePath);
+                var (native, pageLinks) = await Task.Run(() =>
+                {
+                    var extractedMap = extractor.ExtractTextMap(pageNumber);
+                    var links = extractor.ExtractLinks(pageNumber, extractedMap);
+                    return (extractedMap, links);
+                });
+                map = native;
+                extractedLinks = pageLinks;
+                if (NeedsPdfRecognition(native))
+                {
+                    var cached = await ReadPdfOcrAsync(book, pageNumber);
+                    if (cached != null)
+                    {
+                        map = PdfPageTextMap.FromOcr(native.Width, native.Height, cached);
+                        hasOcr = true;
+                    }
+                }
+            }
+            else
+            {
+                extractedLinks = Array.Empty<PdfDocumentLink>();
                 var cached = await ReadPdfOcrAsync(book, pageNumber);
                 if (cached != null)
                 {
-                    map = PdfPageTextMap.FromOcr(native.Width, native.Height, cached);
+                    map = PdfPageTextMap.FromOcr(ComicOcrPageDimension, ComicOcrPageDimension, cached);
                     hasOcr = true;
                 }
+                else
+                {
+                    map = null;
+                }
             }
+
             var comments = (await _pdfDatabase!.GetFragmentCommentsAsync(book.Id))
-                .Where(note => note.Format == BookFormat.Pdf && note.PageNumber == pageNumber).ToArray();
+                .Where(note => note.Format == book.Format && note.PageNumber == pageNumber).ToArray();
             var highlights = (await _pdfDatabase!.GetTextHighlightsAsync(book.Id))
-                .Where(item => item.Format == BookFormat.Pdf && item.PageNumber == pageNumber).ToList();
+                .Where(item => item.Format == book.Format && item.PageNumber == pageNumber).ToList();
             if (generation != _pdfTextGeneration || ViewModel?.CurrentBook?.Id != book.Id ||
                 ViewModel.CurrentPageIndex + 1 != pageNumber) return;
             _pdfTextMap = map;
@@ -317,24 +340,27 @@ public partial class ReaderPage
         catch (Exception ex)
         {
             if (generation == _pdfTextGeneration)
-                ShowPdfStatus($"Texto PDF no disponible: {ex.Message}", autoHideSeconds: 4);
+                ShowPdfStatus($"Texto no disponible: {ex.Message}", autoHideSeconds: 4);
         }
     }
 
     private async Task<string?> GetPdfHashAsync(BookItem book, CancellationToken ct = default)
     {
         if (_pdfHashBookId == book.Id) return _pdfDocumentHash;
+        var hash = await Task.Run(async () =>
+        {
 #if ANDROID
-        using var stream = book.FilePath.StartsWith("content://", StringComparison.OrdinalIgnoreCase)
-            ? Android.App.Application.Context.ContentResolver?.OpenInputStream(Android.Net.Uri.Parse(book.FilePath)!)
-                ?? throw new FileNotFoundException("No se pudo abrir el PDF.")
-            : File.OpenRead(book.FilePath.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
-                ? new Uri(book.FilePath).LocalPath : book.FilePath);
+            using var stream = book.FilePath.StartsWith("content://", StringComparison.OrdinalIgnoreCase)
+                ? Android.App.Application.Context.ContentResolver?.OpenInputStream(Android.Net.Uri.Parse(book.FilePath)!)
+                    ?? throw new FileNotFoundException("No se pudo abrir el documento.")
+                : File.OpenRead(book.FilePath.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
+                    ? new Uri(book.FilePath).LocalPath : book.FilePath);
 #else
-        using var stream = File.OpenRead(book.FilePath.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
-            ? new Uri(book.FilePath).LocalPath : book.FilePath);
+            using var stream = File.OpenRead(book.FilePath.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
+                ? new Uri(book.FilePath).LocalPath : book.FilePath);
 #endif
-        var hash = await PdfOcrCache.FingerprintAsync(stream, ct);
+            return await PdfOcrCache.FingerprintAsync(stream, ct).ConfigureAwait(false);
+        }, ct);
         _pdfHashBookId = book.Id;
         _pdfDocumentHash = hash;
         return hash;
@@ -343,6 +369,7 @@ public partial class ReaderPage
     private async Task<PdfOcrResult?> ReadPdfOcrAsync(BookItem book, int pageNumber,
         CancellationToken ct = default)
     {
+        if (!_pdfOcrCache.HasAnyEntries()) return null;
         var hash = await GetPdfHashAsync(book, ct);
         if (hash == null) return null;
         foreach (var language in new[] { "auto", "es", "en" })
@@ -356,15 +383,29 @@ public partial class ReaderPage
     private async Task SearchOriginalPdfAsync(string term, IProgress<DocumentSearchProgress> progress,
         CancellationToken ct)
     {
-        if (ViewModel?.CurrentBook is not { Format: BookFormat.Pdf } book) return;
-        using var extractor = await PdfTextExtractor.OpenAsync(book.FilePath, ct);
-        await DocumentTextSearch.SearchAsync(extractor.PageCount,
+        if (ViewModel?.CurrentBook is not { } book || !book.Format.IsVisualReaderFormat()) return;
+        if (book.Format == BookFormat.Pdf)
+        {
+            using var extractor = await PdfTextExtractor.OpenAsync(book.FilePath, ct);
+            await DocumentTextSearch.SearchAsync(extractor.PageCount,
+                async (index, token) =>
+                {
+                    var map = extractor.ExtractTextMap(index + 1);
+                    if (!NeedsPdfRecognition(map)) return map.Text;
+                    var cached = await ReadPdfOcrAsync(book, index + 1, token);
+                    return cached == null ? map.Text : PdfPageTextMap.FromOcr(map.Width, map.Height, cached).Text;
+                }, term, progress, ct);
+            return;
+        }
+
+        var totalPages = Math.Max(0, ViewModel.TotalPages);
+        await DocumentTextSearch.SearchAsync(totalPages,
             async (index, token) =>
             {
-                var map = extractor.ExtractTextMap(index + 1);
-                if (!NeedsPdfRecognition(map)) return map.Text;
                 var cached = await ReadPdfOcrAsync(book, index + 1, token);
-                return cached == null ? map.Text : PdfPageTextMap.FromOcr(map.Width, map.Height, cached).Text;
+                return cached == null
+                    ? string.Empty
+                    : PdfPageTextMap.FromOcr(ComicOcrPageDimension, ComicOcrPageDimension, cached).Text;
             }, term, progress, ct);
     }
 
@@ -398,11 +439,20 @@ public partial class ReaderPage
 
     private async Task RecognizePdfAsync(bool document)
     {
-        if (_pdfOcrCancellation != null || ViewModel?.CurrentBook is not { Format: BookFormat.Pdf } book) return;
-        if (!document && _pdfTextMap != null && !NeedsPdfRecognition(_pdfTextMap))
+        if (_pdfOcrCancellation != null || ViewModel?.CurrentBook is not { } book || !book.Format.IsVisualReaderFormat()) return;
+        var isPdf = book.Format == BookFormat.Pdf;
+        if (!document)
         {
-            ShowPdfStatus("Esta página ya contiene texto seleccionable.", autoHideSeconds: 3);
-            return;
+            if (isPdf && _pdfTextMap != null && !NeedsPdfRecognition(_pdfTextMap))
+            {
+                ShowPdfStatus("Esta página ya contiene texto seleccionable.", autoHideSeconds: 3);
+                return;
+            }
+            if (!isPdf && _pdfHasCachedRecognition)
+            {
+                ShowPdfStatus("Esta página ya cuenta con texto reconocido.", autoHideSeconds: 3);
+                return;
+            }
         }
         var language = await NebulaDialog.ShowOcrLanguagePickerAsync(this, _pdfOcrLanguage);
         if (language == null) return;
@@ -413,25 +463,49 @@ public partial class ReaderPage
         var completed = 0;
         try
         {
-            using var extractor = await PdfTextExtractor.OpenAsync(book.FilePath, cancellation.Token);
-            using var renderer = await PdfBookSource.OpenAsync(book.FilePath, book.Title, cancellation.Token);
             var hash = await GetPdfHashAsync(book, cancellation.Token);
-            var pages = document ? Enumerable.Range(1, extractor.PageCount) : [ViewModel.CurrentPageIndex + 1];
-            foreach (var pageNumber in pages)
+            if (isPdf)
             {
-                cancellation.Token.ThrowIfCancellationRequested();
-                ShowPdfStatus($"Reconociendo {pageNumber}/{extractor.PageCount}…");
-                var map = extractor.ExtractTextMap(pageNumber);
-                if (!NeedsPdfRecognition(map) || await ReadPdfOcrAsync(book, pageNumber, cancellation.Token) != null)
-                    continue;
-                var page = extractor.ExtractPage(pageNumber, includeImages: false);
-                using var bitmap = await renderer.GetPageBitmapAsync(pageNumber - 1, 1800, cancellation.Token);
-                if (bitmap == null) continue;
-                var result = await _pdfOcr!.RecognizeAsync(bitmap, page, language, cancellation.Token);
-                if (!result.HasText) continue;
-                if (hash != null) await _pdfOcrCache.WriteAsync(hash, result, cancellation.Token);
-                completed++;
-                if (ViewModel?.CurrentPageIndex + 1 == pageNumber) await RefreshPdfTextPageAsync();
+                using var extractor = await PdfTextExtractor.OpenAsync(book.FilePath, cancellation.Token);
+                using var renderer = await PdfBookSource.OpenAsync(book.FilePath, book.Title, cancellation.Token);
+                var pages = document ? Enumerable.Range(1, extractor.PageCount) : [ViewModel.CurrentPageIndex + 1];
+                foreach (var pageNumber in pages)
+                {
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    ShowPdfStatus($"Reconociendo {pageNumber}/{extractor.PageCount}…");
+                    var map = extractor.ExtractTextMap(pageNumber);
+                    if (!NeedsPdfRecognition(map) || await ReadPdfOcrAsync(book, pageNumber, cancellation.Token) != null)
+                        continue;
+                    var page = extractor.ExtractPage(pageNumber, includeImages: false);
+                    using var bitmap = await renderer.GetPageBitmapAsync(pageNumber - 1, 1800, cancellation.Token);
+                    if (bitmap == null) continue;
+                    var result = await _pdfOcr!.RecognizeAsync(bitmap, page, language, cancellation.Token);
+                    if (!result.HasText) continue;
+                    if (hash != null) await _pdfOcrCache.WriteAsync(hash, result, cancellation.Token);
+                    completed++;
+                    if (ViewModel?.CurrentPageIndex + 1 == pageNumber) await RefreshPdfTextPageAsync();
+                }
+            }
+            else
+            {
+                var totalPages = Math.Max(1, ViewModel.TotalPages);
+                var pages = document ? Enumerable.Range(1, totalPages) : [ViewModel.CurrentPageIndex + 1];
+                foreach (var pageNumber in pages)
+                {
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    ShowPdfStatus($"Reconociendo {pageNumber}/{totalPages}…");
+                    if (await ReadPdfOcrAsync(book, pageNumber, cancellation.Token) != null)
+                        continue;
+                    if (ViewModel is not { } vm) break;
+                    using var bitmap = await vm.DecodePageForOcrAsync(pageNumber - 1, 1800, cancellation.Token);
+                    if (bitmap == null) continue;
+                    var result = await _pdfOcr!.RecognizeAsync(bitmap, pageNumber,
+                        ComicOcrPageDimension, ComicOcrPageDimension, language, cancellation.Token);
+                    if (!result.HasText) continue;
+                    if (hash != null) await _pdfOcrCache.WriteAsync(hash, result, cancellation.Token);
+                    completed++;
+                    if (ViewModel?.CurrentPageIndex + 1 == pageNumber) await RefreshPdfTextPageAsync();
+                }
             }
             ShowPdfStatus(completed == 0 ? "No se detectó texto nuevo; la página sigue visible."
                 : $"OCR completado en {completed} página(s). Revisa el texto reconocido.", autoHideSeconds: 4);
@@ -484,40 +558,42 @@ public partial class ReaderPage
 
     private void UpdatePdfOcrControls()
     {
+        var isVisual = ViewModel?.SupportsVisualAnnotations == true;
         var isPdf = ViewModel?.CurrentBook?.Format == BookFormat.Pdf;
         var ocrRunning = _pdfOcrCancellation != null;
-        var needsPageOcr = isPdf && _pdfTextMap != null && !_pdfHasCachedRecognition &&
-            NeedsPdfRecognition(_pdfTextMap);
+        var needsPageOcr = isPdf
+            ? (_pdfTextMap != null && !_pdfHasCachedRecognition && NeedsPdfRecognition(_pdfTextMap))
+            : (isVisual && !_pdfHasCachedRecognition);
 
         if (PdfRecognizePageOptionButton != null)
         {
-            PdfRecognizePageOptionButton.IsVisible = isPdf && !ocrRunning && needsPageOcr;
+            PdfRecognizePageOptionButton.IsVisible = isVisual && !ocrRunning && needsPageOcr;
             PdfRecognizePageOptionButton.IsEnabled = !ocrRunning;
         }
         if (PdfRecognizeDocumentOptionButton != null)
         {
-            PdfRecognizeDocumentOptionButton.IsVisible = isPdf;
+            PdfRecognizeDocumentOptionButton.IsVisible = isVisual;
             PdfRecognizeDocumentOptionButton.IsEnabled = !ocrRunning;
         }
         if (PdfCancelOcrOptionButton != null)
-            PdfCancelOcrOptionButton.IsVisible = isPdf && ocrRunning;
+            PdfCancelOcrOptionButton.IsVisible = isVisual && ocrRunning;
 
         if (PdfOcrBanner == null) return;
         var hasStatus = !string.IsNullOrWhiteSpace(_pdfTransientStatusMessage);
         var hudVisible = ViewModel?.IsHudVisible == true && ViewModel.IsReadingLocked == false &&
             !ViewModel.IsReadingOptionsVisible && !ViewModel.IsNavigationOverlayVisible && !IsPdfAuxiliaryPanelOpen;
-        var showQuickRecognize = needsPageOcr && !ocrRunning && hudVisible && !HasPdfSelection && !IsPdfDrawingMode;
+        var showQuickRecognize = isPdf && needsPageOcr && !ocrRunning && hudVisible && !HasPdfSelection && !IsPdfDrawingMode;
 
         PdfOcrStatusLabel.Text = _pdfTransientStatusMessage ?? string.Empty;
         PdfOcrStatusLabel.IsVisible = hasStatus;
         PdfOcrQuickRecognizeButton.IsVisible = showQuickRecognize;
-        PdfOcrQuickCancelButton.IsVisible = isPdf && ocrRunning;
-        PdfOcrBanner.IsVisible = isPdf && (ocrRunning || hasStatus || showQuickRecognize);
+        PdfOcrQuickCancelButton.IsVisible = isVisual && ocrRunning;
+        PdfOcrBanner.IsVisible = isVisual && (ocrRunning || hasStatus || showQuickRecognize);
     }
 
     internal bool CanDirectlySelectPdfText() =>
         !IsPdfDrawingMode &&
-        ViewModel is { CurrentBook.Format: BookFormat.Pdf, IsReadingLocked: false,
+        ViewModel is { SupportsVisualAnnotations: true, IsReadingLocked: false,
             IsReadingOptionsVisible: false, IsNavigationOverlayVisible: false } &&
         !IsPdfAuxiliaryPanelOpen &&
         _pdfTextMap is { Words.Count: > 0 } &&
@@ -658,7 +734,7 @@ public partial class ReaderPage
 
     internal bool TryOpenPdfHighlightAtDip(double dipX, double dipY)
     {
-        if (ViewModel is not { CurrentBook.Format: BookFormat.Pdf, IsReadingLocked: false,
+        if (ViewModel is not { SupportsVisualAnnotations: true, IsReadingLocked: false,
                 IsReadingOptionsVisible: false, IsNavigationOverlayVisible: false } ||
             IsPdfAuxiliaryPanelOpen || _pdfHighlights.Count == 0 || _pdfTextMap is not { } map ||
             _pdfCurrentRect.IsEmpty || CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0)
@@ -689,7 +765,7 @@ public partial class ReaderPage
 
     internal bool TryHandlePdfSelectionKey(PdfSelectionKeyAction action, bool shift)
     {
-        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf || ViewModel.IsReadingLocked) return false;
+        if (ViewModel?.SupportsVisualAnnotations != true || ViewModel.IsReadingLocked) return false;
         if (action == PdfSelectionKeyAction.Search)
         {
             OnPdfSearchClicked(this, EventArgs.Empty);
@@ -860,7 +936,7 @@ public partial class ReaderPage
         if (words.Length == 0) return;
         await _pdfDatabase!.SaveFragmentCommentAsync(new FragmentComment
         {
-            BookId = book.Id, Format = BookFormat.Pdf, PageNumber = ViewModel.CurrentPageIndex + 1,
+            BookId = book.Id, Format = book.Format, PageNumber = ViewModel.CurrentPageIndex + 1,
             TextOffset = selection.Start, Quote = selection.Text, AnchorText = selection.Text,
             Prefix = map.Text[Math.Max(0, selection.Start - 32)..selection.Start],
             Suffix = map.Text[(selection.Start + selection.Length)..Math.Min(map.Text.Length, selection.Start + selection.Length + 32)],
@@ -945,7 +1021,7 @@ public partial class ReaderPage
         var created = new TextHighlight
         {
             BookId = book.Id,
-            Format = BookFormat.Pdf,
+            Format = book.Format,
             PageNumber = pageNumber,
             TextOffset = selection.Start,
             Quote = selection.Text,
@@ -1052,7 +1128,7 @@ public partial class ReaderPage
 
     private void DrawPdfTextOverlays(SKCanvas canvas, int pageIndex, SKRect destination)
     {
-        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf) return;
+        if (ViewModel?.SupportsVisualAnnotations != true) return;
         DrawPdfPageStrokes(canvas, pageIndex, destination);
         if (pageIndex == ViewModel.CurrentPageIndex)
         {
@@ -1147,7 +1223,7 @@ public partial class ReaderPage
     {
         if (PdfOverlayHost == null) return;
         var vm = ViewModel;
-        if (vm?.CurrentBook?.Format != BookFormat.Pdf || _pdfCurrentRect.IsEmpty ||
+        if (vm?.SupportsVisualAnnotations != true || _pdfCurrentRect.IsEmpty ||
             CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0)
         {
             if (PdfOverlayHost.IsVisible || PdfOverlayHost.Children.Count > 0)

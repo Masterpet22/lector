@@ -9,6 +9,7 @@ public sealed class ReaderSettingsService : IReaderSettingsService
 {
     private const string NightModeKey = "reader_night_mode";
     private const string VisualFilterKey = "reader_visual_filter";
+    private const string PreserveImagesInFilterKey = "reader_preserve_images_in_filter";
     private const string MangaRtlKey = "reader_rtl_manga";
     private const string VerticalScrollKey = "reader_vertical_scroll";
     private const string DoublePageKey = "reader_double_page";
@@ -131,6 +132,17 @@ public sealed class ReaderSettingsService : IReaderSettingsService
         }
     }
 
+    public bool PreserveImagesInFilter
+    {
+        get => AppPreferences.Get(PreserveImagesInFilterKey, false);
+        set
+        {
+            if (PreserveImagesInFilter == value && AppPreferences.ContainsKey(PreserveImagesInFilterKey)) return;
+            AppPreferences.Set(PreserveImagesInFilterKey, value);
+            NotifyChanged();
+        }
+    }
+
     public bool RightToLeftMangaMode
     {
         get => AppPreferences.Get(MangaRtlKey, false);
@@ -157,9 +169,11 @@ public sealed class ReaderSettingsService : IReaderSettingsService
         }
     }
 
+    public const ReaderLayoutMode DefaultLayoutMode = ReaderLayoutMode.ContinuousVertical;
+
     public bool DoublePageSpreadEnabled
     {
-        get => AppPreferences.Get(DoublePageKey, true);
+        get => AppPreferences.Get(DoublePageKey, false);
         set
         {
             if (DoublePageSpreadEnabled == value && LayoutMode != ReaderLayoutMode.ContinuousVertical) return;
@@ -180,21 +194,33 @@ public sealed class ReaderSettingsService : IReaderSettingsService
         {
             if (AppPreferences.ContainsKey(LayoutModeKey))
             {
-                var raw = AppPreferences.Get(LayoutModeKey, (int)ReaderLayoutMode.DoublePage);
+                var raw = AppPreferences.Get(LayoutModeKey, (int)DefaultLayoutMode);
                 if (Enum.IsDefined(typeof(ReaderLayoutMode), raw))
                 {
                     return (ReaderLayoutMode)raw;
                 }
             }
 
-            if (AppPreferences.Get(VerticalScrollKey, false))
+            if (AppPreferences.ContainsKey(VerticalScrollKey))
             {
-                return ReaderLayoutMode.ContinuousVertical;
+                if (AppPreferences.Get(VerticalScrollKey, true))
+                {
+                    return ReaderLayoutMode.ContinuousVertical;
+                }
+
+                return AppPreferences.Get(DoublePageKey, false)
+                    ? ReaderLayoutMode.DoublePage
+                    : ReaderLayoutMode.SinglePage;
             }
 
-            return AppPreferences.Get(DoublePageKey, true)
-                ? ReaderLayoutMode.DoublePage
-                : ReaderLayoutMode.SinglePage;
+            if (AppPreferences.ContainsKey(DoublePageKey))
+            {
+                return AppPreferences.Get(DoublePageKey, false)
+                    ? ReaderLayoutMode.DoublePage
+                    : ReaderLayoutMode.SinglePage;
+            }
+
+            return DefaultLayoutMode;
         }
         set
         {

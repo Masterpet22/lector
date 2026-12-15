@@ -173,13 +173,11 @@ internal static class TextFontPicker
 
             var hitButton = new Button
             {
-                BackgroundColor = Colors.Transparent,
-                BorderWidth = 0,
-                Padding = 0,
                 Margin = new Thickness(-14, -10),
                 MinimumHeightRequest = 48,
                 CornerRadius = 12
             };
+            NebulaTheme.ApplyOverlayHitStyle(hitButton);
             var optionCard = new Border
             {
                 BackgroundColor = NebulaTheme.Surface2,
@@ -190,8 +188,8 @@ internal static class TextFontPicker
                 MinimumHeightRequest = 48
             };
             var wrapper = new Grid();
-            wrapper.Children.Add(hitButton);
             wrapper.Children.Add(rowGrid);
+            wrapper.Children.Add(hitButton);
             optionCard.Content = wrapper;
 
             hitButton.Clicked += (_, _) => syncPreviewAction(family);

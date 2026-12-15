@@ -35,10 +35,29 @@ public partial class ReaderPage
     private Button? _pdfUndoDrawingButton;
     private Button? _pdfRedoDrawingButton;
     private Button? _pdfClearDrawingButton;
+    private Button? _pdfCollapseDrawingButton;
+    private Button? _pdfExitDrawingButton;
+    private BoxView? _pdfDrawingStatusDot;
     private Label? _pdfDrawingStatusLabel;
 
     private bool _isPdfDrawingMode;
     private bool _isPdfEraserActive;
+    private bool _isPdfDrawingToolbarCollapsed;
+    private double _drawingToolbarTx;
+    private double _drawingToolbarTy;
+    private bool _drawingToolbarDragging;
+    private double _drawingDragStartX;
+    private double _drawingDragStartY;
+    private double _drawingDragOriginTx;
+    private double _drawingDragOriginTy;
+    private bool _drawingDragMoved;
+    private DateTime _lastDrawingHandleTapUtc;
+#if WINDOWS
+    private Microsoft.UI.Xaml.UIElement? _drawingDragHandleNative;
+    private uint? _drawingDragPointerId;
+#elif ANDROID
+    private Android.Views.View? _drawingDragHandleNative;
+#endif
     private volatile bool _isPdfStrokeInProgress;
     private bool _activeGestureIsEraser;
     private bool _eraserRecordedUndoForGesture;
@@ -118,71 +137,119 @@ public partial class ReaderPage
             return btn;
         }
 
+        var dragGripLabel = new Label
+        {
+            Text = "⋮⋮",
+            TextColor = Color.FromArgb("#A99FC8"),
+            FontSize = 15,
+            FontAttributes = FontAttributes.Bold,
+            VerticalTextAlignment = TextAlignment.Center,
+            InputTransparent = true
+        };
         _pdfDrawingStatusLabel = new Label
         {
             Text = "Modo lápiz activo",
             TextColor = Color.FromArgb("#E9D5FF"),
             FontSize = 12,
             FontAttributes = FontAttributes.Bold,
-            VerticalTextAlignment = TextAlignment.Center
+            LineBreakMode = LineBreakMode.TailTruncation,
+            VerticalTextAlignment = TextAlignment.Center,
+            InputTransparent = true
         };
-        var indicatorDot = new BoxView
+        _pdfDrawingStatusDot = new BoxView
         {
-            WidthRequest = 8,
-            HeightRequest = 8,
-            CornerRadius = 4,
+            WidthRequest = 10,
+            HeightRequest = 10,
+            CornerRadius = 5,
             Color = Color.FromArgb("#C084FC"),
-            VerticalOptions = LayoutOptions.Center
-        };
-        var statusPill = new HorizontalStackLayout
-        {
-            Spacing = 6,
             VerticalOptions = LayoutOptions.Center,
-            Children = { indicatorDot, _pdfDrawingStatusLabel }
+            InputTransparent = true
         };
+        var statusPill = new Border
+        {
+            BackgroundColor = Color.FromArgb("#1E272142"),
+            Stroke = Color.FromArgb("#3A2F5E"),
+            StrokeThickness = 1,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 11 },
+            Padding = new Thickness(9, 6),
+            MinimumHeightRequest = 38,
+            HorizontalOptions = LayoutOptions.Fill,
+            VerticalOptions = LayoutOptions.Center,
+            Content = new HorizontalStackLayout
+            {
+                Spacing = 6,
+                VerticalOptions = LayoutOptions.Center,
+                InputTransparent = true,
+                Children = { dragGripLabel, _pdfDrawingStatusDot, _pdfDrawingStatusLabel }
+            }
+        };
+        SemanticProperties.SetDescription(statusPill, "Arrastra para mover el menú de herramientas de dibujo. Doble toque para centrar.");
+        ToolTipProperties.SetText(statusPill, "Arrastra para mover el menú (doble clic para centrar)");
+        AttachDrawingToolbarDragHandle(statusPill);
+        PdfDrawingToolbar.SizeChanged += (_, _) => ClampDrawingToolbarTranslation();
+
+        var wrapItemMargin = new Thickness(0, 0, 6, 4);
 
         _pdfPencilToolButton = CreateToolButton("Lápiz", "nebula_pencil.png", "Usar herramienta lápiz", (_, _) =>
         {
             _isPdfEraserActive = false;
             SyncPdfDrawingToolbarUi();
         });
+        _pdfPencilToolButton.Margin = wrapItemMargin;
+
         _pdfEraserToolButton = CreateToolButton("Borrador", "nebula_eraser.png", "Usar borrador de trazos", (_, _) =>
         {
             _isPdfEraserActive = true;
             SyncPdfDrawingToolbarUi();
         });
+        _pdfEraserToolButton.Margin = wrapItemMargin;
+
         _pdfUndoDrawingButton = CreateToolButton("", "nebula_undo.png", "Deshacer último trazo (Ctrl+Z)", (_, _) => UndoPdfDrawing());
+        _pdfUndoDrawingButton.Margin = wrapItemMargin;
+
         _pdfRedoDrawingButton = CreateToolButton("", "nebula_redo.png", "Rehacer trazo (Ctrl+Y)", (_, _) => RedoPdfDrawing());
+        _pdfRedoDrawingButton.Margin = wrapItemMargin;
+
         _pdfClearDrawingButton = CreateToolButton("Borrar", "nebula_trash.png", "Eliminar todos los trazos de esta página",
             async (_, _) => await ClearCurrentPageDrawingsAsync());
-        var exitButton = CreateToolButton("Salir", "nebula_close.png", "Salir del modo lápiz (Esc)", (_, _) => ExitPdfDrawingMode());
-        exitButton.BackgroundColor = Color.FromArgb("#7C3AED");
-        exitButton.BorderColor = Color.FromArgb("#C084FC");
+        _pdfClearDrawingButton.Margin = wrapItemMargin;
 
-        PdfDrawingHeaderRow.Children.Add(statusPill);
+        _pdfCollapseDrawingButton = CreateToolButton("▼ Compactar", null, "Compactar menú de herramientas",
+            (_, _) => TogglePdfDrawingToolbarCollapsed());
+
+        _pdfExitDrawingButton = CreateToolButton("Salir", "nebula_close.png", "Salir del modo lápiz (Esc)", (_, _) => ExitPdfDrawingMode());
+        _pdfExitDrawingButton.BackgroundColor = Color.FromArgb("#7C3AED");
+        _pdfExitDrawingButton.BorderColor = Color.FromArgb("#C084FC");
+
+        PdfDrawingStatusHost.Content = statusPill;
+        PdfDrawingCollapseHost.Content = _pdfCollapseDrawingButton;
+        PdfDrawingExitHost.Content = _pdfExitDrawingButton;
+
         PdfDrawingHeaderRow.Children.Add(_pdfPencilToolButton);
         PdfDrawingHeaderRow.Children.Add(_pdfEraserToolButton);
         PdfDrawingHeaderRow.Children.Add(_pdfUndoDrawingButton);
         PdfDrawingHeaderRow.Children.Add(_pdfRedoDrawingButton);
         PdfDrawingHeaderRow.Children.Add(_pdfClearDrawingButton);
-        PdfDrawingExitHost.Content = exitButton;
 
-        foreach (var colorOption in PdfDrawingEngine.Palette)
+        for (var i = 0; i < PdfDrawingEngine.Palette.Count; i++)
         {
-            var opt = colorOption;
+            var opt = PdfDrawingEngine.Palette[i];
+            var isLastColor = i == PdfDrawingEngine.Palette.Count - 1;
             var swatch = new Button
             {
-                WidthRequest = 28,
-                HeightRequest = 28,
-                MinimumWidthRequest = 28,
-                MinimumHeightRequest = 28,
-                CornerRadius = 14,
+                WidthRequest = 30,
+                HeightRequest = 30,
+                MinimumWidthRequest = 30,
+                MinimumHeightRequest = 30,
+                CornerRadius = 15,
                 Padding = 0,
+                Margin = new Thickness(0, 0, isLastColor ? 10 : 6, 4),
                 BackgroundColor = Color.FromArgb(opt.Hex),
                 BorderColor = Color.FromArgb("#3A2F5E"),
                 BorderWidth = 1.5
             };
             SemanticProperties.SetDescription(swatch, $"Color de lápiz {opt.Label}");
+            ToolTipProperties.SetText(swatch, $"Color {opt.Label}");
             swatch.Clicked += (_, _) =>
             {
                 _pdfInkColorKey = opt.Key;
@@ -202,9 +269,10 @@ public partial class ReaderPage
                 _isPdfEraserActive = false;
                 SyncPdfDrawingToolbarUi();
             });
-            btn.HeightRequest = 30;
-            btn.MinimumHeightRequest = 30;
+            btn.HeightRequest = 32;
+            btn.MinimumHeightRequest = 32;
             btn.Padding = new Thickness(8, 2);
+            btn.Margin = wrapItemMargin;
             _pdfInkThicknessButtons[opt.WidthPt] = btn;
             PdfDrawingStyleRow.Children.Add(btn);
         }
@@ -214,14 +282,14 @@ public partial class ReaderPage
 
     private void OnPdfDrawingModeClicked(object? sender, EventArgs e)
     {
-        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf || ViewModel.IsReadingLocked) return;
+        if (ViewModel?.SupportsVisualAnnotations != true || ViewModel.IsReadingLocked) return;
         if (_isPdfDrawingMode) ExitPdfDrawingMode();
         else EnterPdfDrawingMode();
     }
 
     internal void EnterPdfDrawingMode()
     {
-        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf || ViewModel.IsReadingLocked) return;
+        if (ViewModel?.SupportsVisualAnnotations != true || ViewModel.IsReadingLocked) return;
         StopFlingInertia();
         ClearPdfSelection();
         ViewModel.IsReadingOptionsVisible = false;
@@ -234,8 +302,10 @@ public partial class ReaderPage
 
         _isPdfDrawingMode = true;
         _isPdfEraserActive = false;
+        _isPdfDrawingToolbarCollapsed = false;
         PdfDrawingToolbar.IsVisible = true;
         EnsurePageDrawingLoaded(ViewModel.CurrentPageIndex + 1);
+        UpdateDrawingToolbarLayout(Width, Height);
         SyncPdfDrawingToolbarUi();
         UpdatePdfOcrControls();
         InvalidateCanvasSurface();
@@ -247,10 +317,321 @@ public partial class ReaderPage
         if (_isPdfStrokeInProgress) EndPdfDrawingStroke();
         _isPdfDrawingMode = false;
         _isPdfEraserActive = false;
+        _isPdfDrawingToolbarCollapsed = false;
         if (PdfDrawingToolbar != null) PdfDrawingToolbar.IsVisible = false;
         _ = FlushPendingPdfDrawingSavesAsync();
         UpdatePdfOcrControls();
         InvalidateCanvasSurface();
+    }
+
+    private void TogglePdfDrawingToolbarCollapsed()
+    {
+        _isPdfDrawingToolbarCollapsed = !_isPdfDrawingToolbarCollapsed;
+        UpdateDrawingToolbarLayout(Width, Height);
+        SyncPdfDrawingToolbarUi();
+    }
+
+    private void UpdateDrawingToolbarLayout(double viewportWidth, double viewportHeight)
+    {
+        if (PdfDrawingToolbar == null || PdfDrawingToolsBody == null || PdfDrawingToolbarStack == null)
+        {
+            return;
+        }
+
+#if ANDROID
+        var safeLeft = _safeInsets.Left;
+        var safeRight = _safeInsets.Right;
+        var safeBottom = _safeInsets.Bottom;
+#else
+        var safeLeft = 0d;
+        var safeRight = 0d;
+        var safeBottom = 0d;
+#endif
+        var effectiveWidth = viewportWidth > 0 ? viewportWidth : 420;
+        var availableWidth = Math.Max(220, effectiveWidth - safeLeft - safeRight - 20);
+        var isNarrow = availableWidth < 460;
+
+        PdfDrawingToolbar.Margin = new Thickness(10 + safeLeft, 0, 10 + safeRight, 12 + safeBottom);
+        PdfDrawingToolbar.MaximumWidthRequest = availableWidth;
+        PdfDrawingToolsBody.IsVisible = !_isPdfDrawingToolbarCollapsed;
+
+        if (_isPdfDrawingToolbarCollapsed)
+        {
+            PdfDrawingToolbar.HorizontalOptions = LayoutOptions.Center;
+            PdfDrawingToolbar.WidthRequest = -1;
+            PdfDrawingToolbar.Padding = new Thickness(10, 6);
+            PdfDrawingToolbarStack.Spacing = 0;
+        }
+        else
+        {
+            const double maxExpandedWidth = 520;
+            if (availableWidth <= maxExpandedWidth)
+            {
+                PdfDrawingToolbar.HorizontalOptions = LayoutOptions.Fill;
+                PdfDrawingToolbar.WidthRequest = -1;
+            }
+            else
+            {
+                PdfDrawingToolbar.HorizontalOptions = LayoutOptions.Center;
+                PdfDrawingToolbar.WidthRequest = maxExpandedWidth;
+            }
+
+            PdfDrawingToolbar.Padding = isNarrow ? new Thickness(8, 7) : new Thickness(10, 8);
+            PdfDrawingToolbarStack.Spacing = 6;
+        }
+
+        if (_pdfCollapseDrawingButton != null)
+        {
+            var collapseText = _isPdfDrawingToolbarCollapsed
+                ? (isNarrow ? "▲" : "▲ Expandir")
+                : (isNarrow ? "▼" : "▼ Compactar");
+            var collapseDesc = _isPdfDrawingToolbarCollapsed
+                ? "Expandir menú de herramientas de dibujo"
+                : "Compactar menú de herramientas de dibujo";
+            _pdfCollapseDrawingButton.Text = collapseText;
+            _pdfCollapseDrawingButton.WidthRequest = isNarrow ? 40 : -1;
+            _pdfCollapseDrawingButton.Padding = isNarrow ? new Thickness(6, 4) : new Thickness(10, 4);
+            SemanticProperties.SetDescription(_pdfCollapseDrawingButton, collapseDesc);
+            ToolTipProperties.SetText(_pdfCollapseDrawingButton, collapseDesc);
+        }
+
+        if (_pdfExitDrawingButton != null)
+        {
+            _pdfExitDrawingButton.Text = isNarrow ? string.Empty : "Salir";
+            _pdfExitDrawingButton.WidthRequest = isNarrow ? 40 : -1;
+            _pdfExitDrawingButton.Padding = isNarrow ? new Thickness(8) : new Thickness(9, 4);
+        }
+
+        var compactToolPad = isNarrow ? new Thickness(7, 4) : new Thickness(9, 4);
+        if (_pdfPencilToolButton != null) _pdfPencilToolButton.Padding = compactToolPad;
+        if (_pdfEraserToolButton != null) _pdfEraserToolButton.Padding = compactToolPad;
+        if (_pdfClearDrawingButton != null) _pdfClearDrawingButton.Padding = compactToolPad;
+
+        SyncDrawingStatusText(isNarrow);
+        ClampDrawingToolbarTranslation();
+    }
+
+    private void ResetDrawingToolbarPosition()
+    {
+        _drawingToolbarTx = 0;
+        _drawingToolbarTy = 0;
+        ClampDrawingToolbarTranslation();
+    }
+
+    private void ClampDrawingToolbarTranslation()
+    {
+        if (PdfDrawingToolbar == null || Width <= 0 || Height <= 0) return;
+
+#if ANDROID
+        var safeLeft = _safeInsets.Left;
+        var safeTop = _safeInsets.Top;
+        var safeRight = _safeInsets.Right;
+        var safeBottom = _safeInsets.Bottom;
+#else
+        var safeLeft = 0d;
+        var safeTop = 0d;
+        var safeRight = 0d;
+        var safeBottom = 0d;
+#endif
+        var toolbarW = PdfDrawingToolbar.Width;
+        var toolbarH = PdfDrawingToolbar.Height;
+        if (toolbarW <= 0 || toolbarH <= 0)
+        {
+            PdfDrawingToolbar.TranslationX = _drawingToolbarTx;
+            PdfDrawingToolbar.TranslationY = _drawingToolbarTy;
+            return;
+        }
+
+        var (clampedX, clampedY) = PdfDrawingEngine.ClampToolbarTranslation(
+            _drawingToolbarTx,
+            _drawingToolbarTy,
+            Width,
+            Height,
+            toolbarW,
+            toolbarH,
+            PdfDrawingToolbar.X,
+            PdfDrawingToolbar.Y,
+            safeLeft,
+            safeTop,
+            safeRight,
+            safeBottom,
+            edgePadding: 8);
+
+        _drawingToolbarTx = clampedX;
+        _drawingToolbarTy = clampedY;
+        PdfDrawingToolbar.TranslationX = clampedX;
+        PdfDrawingToolbar.TranslationY = clampedY;
+    }
+
+    private void AttachDrawingToolbarDragHandle(View handle)
+    {
+        void BindPlatformDrag()
+        {
+#if WINDOWS
+            if (_drawingDragHandleNative != null)
+            {
+                _drawingDragHandleNative.PointerPressed -= OnWindowsToolbarDragPressed;
+                _drawingDragHandleNative.PointerMoved -= OnWindowsToolbarDragMoved;
+                _drawingDragHandleNative.PointerReleased -= OnWindowsToolbarDragEnded;
+                _drawingDragHandleNative.PointerCanceled -= OnWindowsToolbarDragEnded;
+                _drawingDragHandleNative.PointerCaptureLost -= OnWindowsToolbarDragEnded;
+                _drawingDragHandleNative = null;
+            }
+            if (handle.Handler?.PlatformView is Microsoft.UI.Xaml.UIElement uiElement)
+            {
+                _drawingDragHandleNative = uiElement;
+                uiElement.PointerPressed += OnWindowsToolbarDragPressed;
+                uiElement.PointerMoved += OnWindowsToolbarDragMoved;
+                uiElement.PointerReleased += OnWindowsToolbarDragEnded;
+                uiElement.PointerCanceled += OnWindowsToolbarDragEnded;
+                uiElement.PointerCaptureLost += OnWindowsToolbarDragEnded;
+            }
+#elif ANDROID
+            if (_drawingDragHandleNative != null)
+            {
+                _drawingDragHandleNative.Touch -= OnAndroidToolbarDragTouch;
+                _drawingDragHandleNative = null;
+            }
+            if (handle.Handler?.PlatformView is Android.Views.View nativeView)
+            {
+                _drawingDragHandleNative = nativeView;
+                nativeView.Touch += OnAndroidToolbarDragTouch;
+            }
+#endif
+        }
+
+        handle.HandlerChanged += (_, _) => BindPlatformDrag();
+        BindPlatformDrag();
+    }
+
+#if WINDOWS
+    private void OnWindowsToolbarDragPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not Microsoft.UI.Xaml.UIElement handleElement) return;
+        var root = Content?.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement;
+        var pt = e.GetCurrentPoint(root);
+        if (!pt.Properties.IsLeftButtonPressed && e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse)
+            return;
+
+        _drawingToolbarDragging = true;
+        _drawingDragMoved = false;
+        _drawingDragPointerId = e.Pointer.PointerId;
+        _drawingDragStartX = pt.Position.X;
+        _drawingDragStartY = pt.Position.Y;
+        _drawingDragOriginTx = _drawingToolbarTx;
+        _drawingDragOriginTy = _drawingToolbarTy;
+        handleElement.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void OnWindowsToolbarDragMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (!_drawingToolbarDragging || (_drawingDragPointerId.HasValue && e.Pointer.PointerId != _drawingDragPointerId.Value))
+            return;
+        var root = Content?.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement;
+        var pt = e.GetCurrentPoint(root);
+        var dx = pt.Position.X - _drawingDragStartX;
+        var dy = pt.Position.Y - _drawingDragStartY;
+        if (Math.Abs(dx) > 4 || Math.Abs(dy) > 4) _drawingDragMoved = true;
+        _drawingToolbarTx = _drawingDragOriginTx + dx;
+        _drawingToolbarTy = _drawingDragOriginTy + dy;
+        ClampDrawingToolbarTranslation();
+        e.Handled = true;
+    }
+
+    private void OnWindowsToolbarDragEnded(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (!_drawingToolbarDragging) return;
+        _drawingToolbarDragging = false;
+        _drawingDragPointerId = null;
+        if (sender is Microsoft.UI.Xaml.UIElement handleElement)
+            handleElement.ReleasePointerCapture(e.Pointer);
+        if (!_drawingDragMoved)
+        {
+            var now = DateTime.UtcNow;
+            if ((now - _lastDrawingHandleTapUtc).TotalMilliseconds < 380)
+            {
+                _lastDrawingHandleTapUtc = DateTime.MinValue;
+                ResetDrawingToolbarPosition();
+            }
+            else
+            {
+                _lastDrawingHandleTapUtc = now;
+            }
+        }
+        e.Handled = true;
+    }
+#elif ANDROID
+    private void OnAndroidToolbarDragTouch(object? sender, Android.Views.View.TouchEventArgs e)
+    {
+        var motion = e.Event;
+        if (motion == null) return;
+        var density = Math.Max(1f, DipToPixelScale());
+        switch (motion.ActionMasked)
+        {
+            case Android.Views.MotionEventActions.Down:
+                _drawingToolbarDragging = true;
+                _drawingDragMoved = false;
+                _drawingDragStartX = motion.RawX / density;
+                _drawingDragStartY = motion.RawY / density;
+                _drawingDragOriginTx = _drawingToolbarTx;
+                _drawingDragOriginTy = _drawingToolbarTy;
+                e.Handled = true;
+                break;
+            case Android.Views.MotionEventActions.Move:
+                if (_drawingToolbarDragging)
+                {
+                    var dx = motion.RawX / density - _drawingDragStartX;
+                    var dy = motion.RawY / density - _drawingDragStartY;
+                    if (Math.Abs(dx) > 4 || Math.Abs(dy) > 4) _drawingDragMoved = true;
+                    _drawingToolbarTx = _drawingDragOriginTx + dx;
+                    _drawingToolbarTy = _drawingDragOriginTy + dy;
+                    ClampDrawingToolbarTranslation();
+                    e.Handled = true;
+                }
+                break;
+            case Android.Views.MotionEventActions.Up:
+            case Android.Views.MotionEventActions.Cancel:
+                if (_drawingToolbarDragging && motion.ActionMasked == Android.Views.MotionEventActions.Up && !_drawingDragMoved)
+                {
+                    var now = DateTime.UtcNow;
+                    if ((now - _lastDrawingHandleTapUtc).TotalMilliseconds < 380)
+                    {
+                        _lastDrawingHandleTapUtc = DateTime.MinValue;
+                        ResetDrawingToolbarPosition();
+                    }
+                    else
+                    {
+                        _lastDrawingHandleTapUtc = now;
+                    }
+                }
+                _drawingToolbarDragging = false;
+                e.Handled = true;
+                break;
+        }
+    }
+#endif
+
+    private void SyncDrawingStatusText(bool isNarrow)
+    {
+        if (_pdfDrawingStatusLabel != null)
+        {
+            if (_isPdfDrawingToolbarCollapsed || isNarrow)
+            {
+                _pdfDrawingStatusLabel.Text = _isPdfEraserActive ? "Borrador" : "Lápiz";
+            }
+            else
+            {
+                _pdfDrawingStatusLabel.Text = _isPdfEraserActive ? "Borrador activo" : "Modo lápiz activo";
+            }
+        }
+
+        if (_pdfDrawingStatusDot != null)
+        {
+            _pdfDrawingStatusDot.Color = _isPdfEraserActive
+                ? Color.FromArgb("#C084FC")
+                : Color.FromArgb(PdfDrawingEngine.GetColor(_pdfInkColorKey).Hex);
+        }
     }
 
     private void SyncPdfDrawingToolbarUi()
@@ -264,8 +645,8 @@ public partial class ReaderPage
         StyleToggle(_pdfPencilToolButton, !_isPdfEraserActive);
         StyleToggle(_pdfEraserToolButton, _isPdfEraserActive);
 
-        if (_pdfDrawingStatusLabel != null)
-            _pdfDrawingStatusLabel.Text = _isPdfEraserActive ? "Borrador activo" : "Modo lápiz activo";
+        var isNarrow = (Width > 0 ? Width : 420) < 480;
+        SyncDrawingStatusText(isNarrow);
 
         foreach (var (key, swatch) in _pdfInkColorButtons)
         {
@@ -360,7 +741,7 @@ public partial class ReaderPage
 
     private void ResetPdfDrawingCacheIfBookChanged()
     {
-        var bookId = ViewModel?.CurrentBook?.Format == BookFormat.Pdf ? ViewModel.CurrentBook.Id : null;
+        var bookId = ViewModel?.SupportsVisualAnnotations == true ? ViewModel.CurrentBook!.Id : null;
         if (string.Equals(_pdfDrawingBookId, bookId, StringComparison.Ordinal)) return;
         _ = FlushPendingPdfDrawingSavesAsync();
         lock (_pdfDrawingLock)
@@ -377,7 +758,7 @@ public partial class ReaderPage
     private void EnsurePageDrawingLoaded(int pageNumber)
     {
         ResetPdfDrawingCacheIfBookChanged();
-        if (_pdfDatabase == null || ViewModel?.CurrentBook is not { Format: BookFormat.Pdf } book || pageNumber < 1)
+        if (_pdfDatabase == null || ViewModel?.CurrentBook is not { } book || !book.Format.IsVisualReaderFormat() || pageNumber < 1)
             return;
         lock (_pdfDrawingLock)
         {
@@ -446,7 +827,7 @@ public partial class ReaderPage
 
     private (int PageNumber, SKRect Dest, double PageWidth, double PageHeight)? ResolveDrawingTargetAt(float pixelX, float pixelY)
     {
-        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf || CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0)
+        if (ViewModel?.SupportsVisualAnnotations != true || CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0)
             return null;
         var safeZoom = Math.Max(0.01f, _zoom);
         var worldX = (pixelX - CanvasPixelWidth / 2f - _panX) / safeZoom + CanvasPixelWidth / 2f;
@@ -487,7 +868,7 @@ public partial class ReaderPage
 
     internal bool BeginPdfDrawingStroke(float pixelX, float pixelY, bool forceEraser = false)
     {
-        if (!_isPdfDrawingMode || ViewModel?.CurrentBook?.Format != BookFormat.Pdf || ViewModel.IsReadingLocked)
+        if (!_isPdfDrawingMode || ViewModel?.SupportsVisualAnnotations != true || ViewModel.IsReadingLocked)
             return false;
         var target = ResolveDrawingTargetAt(pixelX, pixelY);
         if (target == null) return false;
@@ -963,7 +1344,7 @@ public partial class ReaderPage
             _pdfDrawingLoadingPages.Clear();
             _pdfDrawingRevision++;
         }
-        if (ViewModel?.CurrentBook?.Format == BookFormat.Pdf)
+        if (ViewModel?.SupportsVisualAnnotations == true)
             EnsurePageDrawingLoaded(ViewModel.CurrentPageIndex + 1);
         InvalidateCanvasSurface();
 #if WINDOWS
@@ -982,7 +1363,7 @@ public partial class ReaderPage
 
     private void DrawPdfPageStrokes(SKCanvas canvas, int pageIndex, SKRect destination)
     {
-        if (ViewModel?.CurrentBook?.Format != BookFormat.Pdf) return;
+        if (ViewModel?.SupportsVisualAnnotations != true) return;
         var pageNumber = pageIndex + 1;
         var needsLoad = false;
 
@@ -1250,7 +1631,7 @@ public partial class ReaderPage
     {
         if (PdfDrawingHost == null) return;
         var vm = ViewModel;
-        if (vm?.CurrentBook?.Format != BookFormat.Pdf || CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0)
+        if (vm?.SupportsVisualAnnotations != true || CanvasPixelWidth <= 0 || CanvasPixelHeight <= 0)
         {
             if (_windowsDrawingCanvas != null && _windowsDrawingCanvas.Children.Count > 0)
                 _windowsDrawingCanvas.Children.Clear();

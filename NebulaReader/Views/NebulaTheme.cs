@@ -62,6 +62,22 @@ internal static class NebulaTheme
         return Color.FromArgb(TokenFallbacks[key]);
     }
 
+    public static void ApplyOverlayHitStyle(Button button)
+    {
+        if (Application.Current?.Resources is { } resources
+            && resources.TryGetValue("OverlayHitButton", out var value)
+            && value is Style style)
+        {
+            button.Style = style;
+        }
+        else
+        {
+            button.BackgroundColor = Colors.Transparent;
+            button.BorderColor = Colors.Transparent;
+            button.BorderWidth = 0;
+        }
+    }
+
     public static Color BgCanvas => Resolve("BgCanvas");
     public static Color Surface1 => Resolve("Surface1");
     public static Color Surface2 => Resolve("Surface2");

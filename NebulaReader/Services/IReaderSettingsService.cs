@@ -11,6 +11,7 @@ public interface IReaderSettingsService
 
     bool NightReadingModeEnabled { get; set; }
     ReaderVisualFilter VisualFilter { get; set; }
+    bool PreserveImagesInFilter { get; set; }
     bool RightToLeftMangaMode { get; set; }
     bool ContinuousVerticalScroll { get; set; }
     bool DoublePageSpreadEnabled { get; set; }

@@ -498,16 +498,14 @@ internal static class NebulaDialog
             MinimumHeightRequest = 48
         };
 
-        // Botón transparente que cubre la tarjeta para garantizar foco por teclado, tamaño táctil y accesibilidad.
+        // Botón transparente detrás del contenido para garantizar foco por teclado, tamaño táctil y accesibilidad sin tapar el texto.
         var hitButton = new Button
         {
-            BackgroundColor = Colors.Transparent,
-            BorderWidth = 0,
-            Padding = 0,
             Margin = new Thickness(-14, -10),
             MinimumHeightRequest = 48,
             CornerRadius = 12
         };
+        NebulaTheme.ApplyOverlayHitStyle(hitButton);
         var semantic = option.Label;
         if (isActive) semantic += ", opción activa";
         if (!string.IsNullOrWhiteSpace(option.Subtitle)) semantic += $". {option.Subtitle}";

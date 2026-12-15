@@ -15,13 +15,7 @@ public partial class ReaderPage
     private const float PageGapPx = 16.0f;
     private static readonly SKSamplingOptions HighQualitySampling = new(SKFilterMode.Linear, SKMipmapMode.Linear);
     private static readonly SKSamplingOptions FastGestureSampling = new(SKFilterMode.Linear, SKMipmapMode.None);
-    private static readonly float[] SoftNightInvertMatrix =
-    [
-        -0.80f,  0.00f,  0.00f, 0.00f, 0.88f,
-         0.00f, -0.80f,  0.00f, 0.00f, 0.88f,
-         0.00f,  0.00f, -0.78f, 0.00f, 0.90f,
-         0.00f,  0.00f,  0.00f, 1.00f, 0.00f
-    ];
+    private static readonly float[] AdaptiveDarkThemeMatrix = ReadingTextStyle.BuildDarkPageColorMatrix();
     private static readonly float[] SepiaMatrix =
     [
         0.393f, 0.769f, 0.189f, 0.00f, -0.04f,
@@ -41,7 +35,7 @@ public partial class ReaderPage
     // Instancias reutilizables para evitar asignaciones GC por frame
     private static readonly SKPaint NightInvertPaint = new()
     {
-        ColorFilter = SKColorFilter.CreateColorMatrix(SoftNightInvertMatrix)
+        ColorFilter = SKColorFilter.CreateColorMatrix(AdaptiveDarkThemeMatrix)
     };
     private static readonly SKPaint SepiaPaint = new()
     {
@@ -135,9 +129,15 @@ public partial class ReaderPage
     {
         var vm = ViewModel;
 
-        var backgroundColor = vm?.IsNightMode ?? true
-            ? new SKColor(0x08, 0x07, 0x0E)
-            : new SKColor(0x12, 0x10, 0x1E);
+        var backgroundColor = vm?.VisualFilter switch
+        {
+            ReaderVisualFilter.NightInvert => new SKColor(
+                ReadingTextStyle.DarkCanvasR,
+                ReadingTextStyle.DarkCanvasG,
+                ReadingTextStyle.DarkCanvasB),
+            ReaderVisualFilter.OledWarmDim => new SKColor(0x08, 0x07, 0x0E),
+            _ => new SKColor(0x12, 0x10, 0x1E)
+        };
         canvas.Clear(backgroundColor);
 
         if (vm == null || vm.TotalPages <= 0)
@@ -159,10 +159,17 @@ public partial class ReaderPage
         canvas.Save();
         canvas.SetMatrix(transform);
 
-        // En PDF, el atenuador cálido OLED reduce brillo sin invertir ilustraciones; inversión/sepia se reservan a cómic/manga.
+        // En PDF original, Modo oscuro aplica el tema oscuro (#121018 / #EAE5F1) preservando el matiz;
+        // si "No aplicar filtro a imágenes" está activo, las ilustraciones del PDF se restauran sin filtro
+        // y en cómic/manga (páginas que son imágenes) se omite el filtro sobre las páginas.
         var filterPaint = vm.CurrentBook?.Format == BookFormat.Pdf
-            ? (vm.VisualFilter == ReaderVisualFilter.OledWarmDim ? OledWarmDimPaint : null)
-            : GetCachedFilterPaint(vm.VisualFilter);
+            ? vm.VisualFilter switch
+            {
+                ReaderVisualFilter.OledWarmDim => OledWarmDimPaint,
+                ReaderVisualFilter.NightInvert => NightInvertPaint,
+                _ => null
+            }
+            : (vm.IsPreserveImagesInFilterEnabled ? null : GetCachedFilterPaint(vm.VisualFilter));
 
         BeginRenderVisiblePdfPageRects();
 
@@ -254,6 +261,44 @@ public partial class ReaderPage
         canvas.DrawBitmap(bitmap, dest, CurrentSampling, paint);
     }
 
+    private void DrawPreservedPdfImages(
+        SKCanvas canvas,
+        ReaderViewModel vm,
+        int pageIndex,
+        SKImage? image,
+        SKBitmap bitmap,
+        SKPaint? appliedFilterPaint,
+        SKRect? cropSourceRect,
+        SKRect fullPageOverlayDest)
+    {
+        if (appliedFilterPaint == null ||
+            !vm.IsPreserveImagesInFilterEnabled ||
+            vm.CurrentBook?.Format != BookFormat.Pdf)
+        {
+            return;
+        }
+
+        if (!vm.TryGetPdfImageRegions(pageIndex, out var regions) || regions.Count == 0)
+        {
+            return;
+        }
+
+        for (var i = 0; i < regions.Count; i++)
+        {
+            if (PdfImageRegionCache.TryMapImageRegion(
+                regions[i],
+                bitmap.Width,
+                bitmap.Height,
+                cropSourceRect,
+                fullPageOverlayDest,
+                out var imgSrc,
+                out var imgDest))
+            {
+                DrawSurfaceBitmapOrImage(canvas, image, bitmap, imgDest, paint: null, sourceRect: imgSrc);
+            }
+        }
+    }
+
     private void DrawSinglePage(SKCanvas canvas, ReaderViewModel vm, int pageIndex, float canvasWidth, float canvasHeight, SKPaint? paint)
     {
         vm.RequestPageLoadIfNeeded(pageIndex);
@@ -269,6 +314,7 @@ public partial class ReaderPage
             _activeContentBounds = dest;
             DrawSurfaceBitmapOrImage(canvas, image, bitmap, dest, paint, srcRect);
             var overlayDest = hasCrop ? PageMarginCropper.ExpandDestinationToFullPage(dest, normCrop) : dest;
+            DrawPreservedPdfImages(canvas, vm, pageIndex, image, bitmap, paint, srcRect, overlayDest);
             DrawOcrHighlight(canvas, pageIndex, overlayDest);
             DrawPdfTextOverlays(canvas, pageIndex, overlayDest);
         }))
@@ -329,6 +375,7 @@ public partial class ReaderPage
             result = CalculateSpreadHalfRect(fitW, fitH, slotX, slotWidth, canvasHeight, vm.PageFitMode, alignRightToSpine);
             DrawSurfaceBitmapOrImage(canvas, image, bitmap, result, paint, srcRect);
             var overlayDest = hasCrop ? PageMarginCropper.ExpandDestinationToFullPage(result, normCrop) : result;
+            DrawPreservedPdfImages(canvas, vm, pageIndex, image, bitmap, paint, srcRect, overlayDest);
             DrawOcrHighlight(canvas, pageIndex, overlayDest);
             DrawPdfTextOverlays(canvas, pageIndex, overlayDest);
         }))
@@ -449,6 +496,7 @@ public partial class ReaderPage
                     var dest = new SKRect(x, currentY, x + currentSlotWidth, currentY + currentSlotHeight);
                     DrawSurfaceBitmapOrImage(canvas, image, bitmap, dest, paint, srcRect);
                     var overlayDest = hasCrop ? PageMarginCropper.ExpandDestinationToFullPage(dest, normCrop) : dest;
+                    DrawPreservedPdfImages(canvas, vm, pageIdx, image, bitmap, paint, srcRect, overlayDest);
                     DrawOcrHighlight(canvas, pageIdx, overlayDest);
                     DrawPdfTextOverlays(canvas, pageIdx, overlayDest);
                 });
@@ -497,6 +545,7 @@ public partial class ReaderPage
                     var prevDest = new SKRect(x, prevTopY, x + drawnWidth, bottomY);
                     DrawSurfaceBitmapOrImage(canvas, image, prevBitmap, prevDest, paint, srcRect);
                     var overlayDest = hasCrop ? PageMarginCropper.ExpandDestinationToFullPage(prevDest, normCrop) : prevDest;
+                    DrawPreservedPdfImages(canvas, vm, prevIdx, image, prevBitmap, paint, srcRect, overlayDest);
                     DrawOcrHighlight(canvas, prevIdx, overlayDest);
                     DrawPdfTextOverlays(canvas, prevIdx, overlayDest);
                 }

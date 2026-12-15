@@ -312,4 +312,140 @@ public class PdfDrawingTests
         Assert.True(count > 0);
         Assert.Equal(count, PdfDrawingEngine.DeserializeStrokes(json).Count);
     }
+
+    [Fact]
+    public async Task ComicFormatsSupportDrawingsHighlightsCommentsOcrAndBackup()
+    {
+        Assert.True(BookFormat.Pdf.IsVisualReaderFormat());
+        Assert.True(BookFormat.Cbz.IsVisualReaderFormat());
+        Assert.True(BookFormat.Cbr.IsVisualReaderFormat());
+        Assert.True(BookFormat.Cb7.IsVisualReaderFormat());
+        Assert.True(BookFormat.Cbt.IsVisualReaderFormat());
+        Assert.False(BookFormat.Epub.IsVisualReaderFormat());
+        Assert.False(BookFormat.Unknown.IsVisualReaderFormat());
+
+        var sourcePath = Path.Combine(Path.GetTempPath(), $"nebula_comic_ann_src_{Guid.NewGuid():N}.db3");
+        var targetPath = Path.Combine(Path.GetTempPath(), $"nebula_comic_ann_dst_{Guid.NewGuid():N}.db3");
+        var ocrDir = Path.Combine(Path.GetTempPath(), $"nebula_comic_ocr_{Guid.NewGuid():N}");
+        LibraryDatabase? source = null;
+        LibraryDatabase? target = null;
+        try
+        {
+            source = new LibraryDatabase(sourcePath);
+            var cbz = new BookItem { Id = "comic-cbz", Title = "Aventura CBZ", FilePath = "aventura.cbz", Format = BookFormat.Cbz, TotalPages = 24 };
+            var cbr = new BookItem { Id = "comic-cbr", Title = "Manga CBR", FilePath = "manga.cbr", Format = BookFormat.Cbr, TotalPages = 18 };
+            await source.SaveBookAsync(cbz);
+            await source.SaveBookAsync(cbr);
+
+            var strokesJson = PdfDrawingEngine.SerializeStrokes([
+                new PdfInkStroke("red", 3.5f, [new PdfDrawingPoint(40, 80), new PdfDrawingPoint(240, 180)])
+            ]);
+            await source.SavePdfPageDrawingAsync(new PdfPageDrawing
+            {
+                BookId = cbz.Id, PageNumber = 2, PageWidth = 595.28, PageHeight = 841.89, StrokesJson = strokesJson
+            });
+            await source.SavePdfPageDrawingAsync(new PdfPageDrawing
+            {
+                BookId = cbr.Id, PageNumber = 5, PageWidth = 595.28, PageHeight = 841.89, StrokesJson = strokesJson
+            });
+
+            await source.SaveTextHighlightAsync(new TextHighlight
+            {
+                Id = "hl-cbz-1", BookId = cbz.Id, Format = BookFormat.Cbz, PageNumber = 2,
+                TextOffset = 0, Quote = "Capítulo Uno", AnchorText = "Capítulo Uno",
+                ColorKey = "yellow", PdfLeft = 100, PdfBottom = 800, PdfRight = 400, PdfTop = 860
+            });
+            await source.SaveFragmentCommentAsync(new FragmentComment
+            {
+                Id = "note-cbr-1", BookId = cbr.Id, Format = BookFormat.Cbr, PageNumber = 5,
+                TextOffset = 0, Quote = "Diálogo clave", AnchorText = "Diálogo clave",
+                Comment = "Referencia al tomo 1", PdfLeft = 120, PdfBottom = 600, PdfRight = 450, PdfTop = 660
+            });
+
+            using var backupStream = new MemoryStream();
+            await new LibraryBackupService(source).ExportAsync(backupStream);
+            backupStream.Position = 0;
+
+            target = new LibraryDatabase(targetPath);
+            await new LibraryBackupService(target).ImportAsync(backupStream);
+
+            Assert.Single(await target.GetPdfDrawingsAsync(cbz.Id));
+            Assert.Single(await target.GetPdfDrawingsAsync(cbr.Id));
+            var restoredHl = Assert.Single(await target.GetTextHighlightsAsync(cbz.Id));
+            Assert.Equal(BookFormat.Cbz, restoredHl.Format);
+            var restoredNote = Assert.Single(await target.GetFragmentCommentsAsync(cbr.Id));
+            Assert.Equal(BookFormat.Cbr, restoredNote.Format);
+
+            // OCR cache quick-empty check + normalized 1000x1000 text map for comic pages
+            var ocrCache = new PdfOcrCache(ocrDir);
+            Assert.False(ocrCache.HasAnyEntries());
+            var fakeHash = new string('a', 64);
+            var ocrResult = new PdfOcrResult(2, "es", PdfOcrCache.CacheVersion, [
+                new PdfOcrLine("Hola mundo", 100, 800, 420, 860, [
+                    new PdfOcrWord("Hola", 100, 800, 220, 860),
+                    new PdfOcrWord("mundo", 240, 800, 420, 860)
+                ])
+            ]);
+            await ocrCache.WriteAsync(fakeHash, ocrResult);
+            Assert.True(ocrCache.HasAnyEntries());
+
+            var map = PdfPageTextMap.FromOcr(1000.0, 1000.0, ocrResult);
+            Assert.Equal(2, map.Words.Count);
+            Assert.Contains("Hola mundo", map.Text);
+
+            // ReaderPage.xaml wires Search, Notes, Pencil and OCR to SupportsVisualAnnotations while keeping Adaptive PDF on IsPdfBook
+            var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+            var readerXaml = File.ReadAllText(Path.Combine(repoRoot, "NebulaReader", "Views", "ReaderPage.xaml"));
+            Assert.Contains("IsVisible=\"{Binding SupportsVisualAnnotations}\"", readerXaml);
+            Assert.Contains("Text=\"Texto adaptable\"", readerXaml);
+            Assert.Contains("IsVisible=\"{Binding IsPdfBook}\" Clicked=\"OnAdaptivePdfClicked\"", readerXaml);
+
+            // Drawing toolbar wraps responsively (no horizontal ScrollView hiding buttons) and provides compact/expand toggle
+            Assert.Contains("x:Name=\"PdfDrawingCollapseHost\"", readerXaml);
+            Assert.Contains("x:Name=\"PdfDrawingToolsBody\"", readerXaml);
+            Assert.Contains("<FlexLayout x:Name=\"PdfDrawingHeaderRow\"", readerXaml);
+            Assert.Contains("<FlexLayout x:Name=\"PdfDrawingStyleRow\"", readerXaml);
+            Assert.Contains("Wrap=\"Wrap\"", readerXaml);
+            var drawingCs = File.ReadAllText(Path.Combine(repoRoot, "NebulaReader", "Views", "ReaderPage.PdfDrawing.cs"));
+            Assert.Contains("TogglePdfDrawingToolbarCollapsed", drawingCs);
+            Assert.Contains("UpdateDrawingToolbarLayout", drawingCs);
+            Assert.Contains("AttachDrawingToolbarDragHandle", drawingCs);
+            Assert.Contains("ClampDrawingToolbarTranslation", drawingCs);
+
+            // Clamping keeps the movable drawing toolbar strictly inside viewport safe bounds.
+            var (tx1, ty1) = PdfDrawingEngine.ClampToolbarTranslation(
+                desiredTranslationX: 999, desiredTranslationY: -999,
+                viewportWidth: 1000, viewportHeight: 800,
+                toolbarWidth: 400, toolbarHeight: 120,
+                baseLeft: 300, baseTop: 668,
+                safeLeft: 0, safeTop: 0, safeRight: 0, safeBottom: 0, edgePadding: 8);
+            Assert.Equal(292, tx1); // 300 + 292 + 400 = 992 (8px right margin)
+            Assert.Equal(-660, ty1); // 668 - 660 = 8 (8px top margin)
+
+            var (tx2, ty2) = PdfDrawingEngine.ClampToolbarTranslation(
+                desiredTranslationX: -500, desiredTranslationY: 300,
+                viewportWidth: 400, viewportHeight: 700,
+                toolbarWidth: 380, toolbarHeight: 140,
+                baseLeft: 10, baseTop: 548,
+                safeLeft: 0, safeTop: 24, safeRight: 0, safeBottom: 16, edgePadding: 8);
+            Assert.Equal(-2, tx2); // 10 - 2 = 8 (8px left margin)
+            Assert.Equal(-12, ty2); // 548 - 12 + 140 = 676 (700 - 16 - 8)
+
+            var (tx3, _) = PdfDrawingEngine.ClampToolbarTranslation(
+                desiredTranslationX: -500, desiredTranslationY: 0,
+                viewportWidth: 400, viewportHeight: 700,
+                toolbarWidth: 390, toolbarHeight: 140,
+                baseLeft: 5, baseTop: 548,
+                safeLeft: 0, safeTop: 0, safeRight: 0, safeBottom: 0, edgePadding: 8);
+            Assert.Equal(0, tx3); // Centered when toolbar exceeds padded viewport width
+        }
+        finally
+        {
+            if (source != null) await source.CloseAsync();
+            if (target != null) await target.CloseAsync();
+            if (File.Exists(sourcePath)) File.Delete(sourcePath);
+            if (File.Exists(targetPath)) File.Delete(targetPath);
+            if (Directory.Exists(ocrDir)) Directory.Delete(ocrDir, recursive: true);
+        }
+    }
 }

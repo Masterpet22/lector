@@ -37,6 +37,14 @@
         <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="#12101E" />
         <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="#9D4EDD" />
 
+        <!-- Estados hover/pressed de botones WinUI: mantiene contraste legible y resaltado translúcido. -->
+        <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#F5F3FF" />
+        <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#26D884FF" />
+        <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#3D7C3AED" />
+        <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#D884FF" />
+        <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#D884FF" />
+
         <!-- Barras de desplazamiento de WinUI: riel oscuro y pulgar morado. -->
         <SolidColorBrush x:Key="ScrollBarThumbFill" Color="#B026FF" />
         <SolidColorBrush x:Key="ScrollBarThumbFillPointerOver" Color="#D884FF" />

@@ -66,7 +66,7 @@
                            CharacterSpacing="1.4" />
 
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" MinimumHeightRequest="48">
-                        <Label Text="Modo lectura nocturna (inversión suave)"
+                        <Label Text="Modo lectura nocturna (tema oscuro)"
                                TextColor="{StaticResource TextPrimary}"
                                LineBreakMode="WordWrap"
                                VerticalOptions="Center" />
@@ -100,6 +100,23 @@
                         <Switch Grid.Column="1" IsToggled="{Binding OledWarmDimEnabled}"
                                 VerticalOptions="Center"
                                 SemanticProperties.Description="Atenuador nocturno cálido OLED" />
+                    </Grid>
+
+                    <BoxView HeightRequest="1" BackgroundColor="{StaticResource SubtleBorder}" />
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" MinimumHeightRequest="48">
+                        <VerticalStackLayout Spacing="2" VerticalOptions="Center">
+                            <Label Text="No aplicar filtro a imágenes"
+                                   TextColor="{StaticResource TextPrimary}"
+                                   LineBreakMode="WordWrap" />
+                            <Label Text="Conserva los colores originales en ilustraciones de PDF y evita filtrar páginas de cómic o manga."
+                                   TextColor="{StaticResource TextMuted}"
+                                   FontSize="11"
+                                   LineBreakMode="WordWrap" />
+                        </VerticalStackLayout>
+                        <Switch Grid.Column="1" IsToggled="{Binding PreserveImagesInFilter}"
+                                VerticalOptions="Center"
+                                SemanticProperties.Description="No aplicar filtro a imágenes" />
                     </Grid>
 
                     <BoxView HeightRequest="1" BackgroundColor="{StaticResource SubtleBorder}" />
@@ -152,12 +169,13 @@
                                        Text="{Binding SelectedTextFontLabel}"
                                        FontFamily="{Binding SelectedTextFontUiFamily}"
                                        TextColor="{StaticResource TextPrimary}"
-                                       LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                       LineBreakMode="TailTruncation" VerticalTextAlignment="Center"
+                                       InputTransparent="True" />
                                 <Image Grid.Column="1" Source="nebula_chevron_down.png"
                                        WidthRequest="18" HeightRequest="18" Aspect="AspectFit"
                                        VerticalOptions="Center" InputTransparent="True" />
-                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0"
-                                        Padding="0" MinimumHeightRequest="48"
+                                <Button Grid.ColumnSpan="2" Style="{StaticResource OverlayHitButton}"
+                                        Margin="-12,-3" MinimumHeightRequest="48"
                                         SemanticProperties.Description="Elegir fuente inicial para PDF adaptable y EPUB"
                                         Clicked="OnTextFontClicked" />
                             </Grid>
@@ -184,12 +202,13 @@
                                 <Grid ColumnDefinitions="*,22" ColumnSpacing="6">
                                     <Label Text="{Binding SelectedTextThemeLabel}"
                                            TextColor="{StaticResource TextPrimary}"
-                                           LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                           LineBreakMode="TailTruncation" VerticalTextAlignment="Center"
+                                           InputTransparent="True" />
                                     <Image Grid.Column="1" Source="nebula_chevron_down.png"
                                            WidthRequest="16" HeightRequest="16" Aspect="AspectFit"
                                            VerticalOptions="Center" InputTransparent="True" />
-                                    <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0"
-                                            Padding="0" MinimumHeightRequest="48"
+                                    <Button Grid.ColumnSpan="2" Style="{StaticResource OverlayHitButton}"
+                                            Margin="-12,-3" MinimumHeightRequest="48"
                                             ToolTipProperties.Text="Elegir tema Claro, Oscuro o Sepia"
                                             SemanticProperties.Description="Elegir tema inicial para PDF adaptable y EPUB"
                                             Clicked="OnTextThemeClicked" />
@@ -204,12 +223,13 @@
                                 <Grid ColumnDefinitions="*,22" ColumnSpacing="6">
                                     <Label Text="{Binding SelectedTextLineSpacingLabel}"
                                            TextColor="{StaticResource TextPrimary}"
-                                           LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                           LineBreakMode="TailTruncation" VerticalTextAlignment="Center"
+                                           InputTransparent="True" />
                                     <Image Grid.Column="1" Source="nebula_chevron_down.png"
                                            WidthRequest="16" HeightRequest="16" Aspect="AspectFit"
                                            VerticalOptions="Center" InputTransparent="True" />
-                                    <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0"
-                                            Padding="0" MinimumHeightRequest="48"
+                                    <Button Grid.ColumnSpan="2" Style="{StaticResource OverlayHitButton}"
+                                            Margin="-12,-3" MinimumHeightRequest="48"
                                             ToolTipProperties.Text="Elegir interlineado del texto"
                                             SemanticProperties.Description="Elegir interlineado inicial"
                                             Clicked="OnTextLineSpacingClicked" />
@@ -225,12 +245,13 @@
                             <Grid ColumnDefinitions="*,24" ColumnSpacing="8">
                                 <Label Text="{Binding SelectedTextMarginsLabel}"
                                        TextColor="{StaticResource TextPrimary}"
-                                       LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                       LineBreakMode="TailTruncation" VerticalTextAlignment="Center"
+                                       InputTransparent="True" />
                                 <Image Grid.Column="1" Source="nebula_chevron_down.png"
                                        WidthRequest="18" HeightRequest="18" Aspect="AspectFit"
                                        VerticalOptions="Center" InputTransparent="True" />
-                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0"
-                                        Padding="0" MinimumHeightRequest="48"
+                                <Button Grid.ColumnSpan="2" Style="{StaticResource OverlayHitButton}"
+                                        Margin="-12,-3" MinimumHeightRequest="48"
                                         ToolTipProperties.Text="Elegir ancho de márgenes laterales"
                                         SemanticProperties.Description="Elegir márgenes horizontales iniciales"
                                         Clicked="OnTextMarginsClicked" />
@@ -274,15 +295,17 @@
                             <Grid ColumnDefinitions="28,*,24" ColumnSpacing="10">
                                 <Image Source="{Binding LayoutModeIcon}"
                                        WidthRequest="24" HeightRequest="24"
-                                       Aspect="AspectFit" VerticalOptions="Center" />
+                                       Aspect="AspectFit" VerticalOptions="Center"
+                                       InputTransparent="True" />
                                 <Label Grid.Column="1" Text="{Binding SelectedLayoutModeLabel}"
                                        TextColor="{StaticResource TextPrimary}"
-                                       LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                       LineBreakMode="TailTruncation" VerticalTextAlignment="Center"
+                                       InputTransparent="True" />
                                 <Image x:Name="ViewModeChevron" Grid.Column="2" Source="nebula_chevron_down.png"
                                        WidthRequest="18" HeightRequest="18" Aspect="AspectFit"
                                        VerticalOptions="Center" InputTransparent="True" />
-                                <Button Grid.ColumnSpan="3" BackgroundColor="Transparent" BorderWidth="0"
-                                        Padding="0" MinimumHeightRequest="48"
+                                <Button Grid.ColumnSpan="3" Style="{StaticResource OverlayHitButton}"
+                                        Margin="-12,-3" MinimumHeightRequest="48"
                                         SemanticProperties.Description="Elegir modo de vista"
                                         Clicked="OnLayoutModeClicked" />
                             </Grid>
@@ -301,12 +324,13 @@
                             <Grid ColumnDefinitions="*,24">
                                 <Label Text="{Binding SelectedPageFitModeLabel}"
                                        TextColor="{StaticResource TextPrimary}"
-                                       LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                       LineBreakMode="TailTruncation" VerticalTextAlignment="Center"
+                                       InputTransparent="True" />
                                 <Image x:Name="PageFitChevron" Grid.Column="1" Source="nebula_chevron_down.png"
                                        WidthRequest="18" HeightRequest="18" Aspect="AspectFit"
                                        VerticalOptions="Center" InputTransparent="True" />
-                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0"
-                                        Padding="0" MinimumHeightRequest="48"
+                                <Button Grid.ColumnSpan="2" Style="{StaticResource OverlayHitButton}"
+                                        Margin="-12,-3" MinimumHeightRequest="48"
                                         SemanticProperties.Description="Elegir ajuste de página"
                                         Clicked="OnPageFitModeClicked" />
                             </Grid>
@@ -371,12 +395,13 @@
                         <Grid ColumnDefinitions="*,24">
                             <Label Text="{Binding SelectedTagLanguageLabel}"
                                    TextColor="{StaticResource TextPrimary}"
-                                   LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                   LineBreakMode="TailTruncation" VerticalTextAlignment="Center"
+                                   InputTransparent="True" />
                             <Image x:Name="LanguageChevron" Grid.Column="1" Source="nebula_chevron_down.png"
                                    WidthRequest="18" HeightRequest="18" Aspect="AspectFit"
                                    VerticalOptions="Center" InputTransparent="True" />
-                            <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0"
-                                    Padding="0" MinimumHeightRequest="48"
+                            <Button Grid.ColumnSpan="2" Style="{StaticResource OverlayHitButton}"
+                                    Margin="-12,-3" MinimumHeightRequest="48"
                                     SemanticProperties.Description="Elegir idioma de las etiquetas"
                                     Clicked="OnTagLanguageClicked" />
                         </Grid>

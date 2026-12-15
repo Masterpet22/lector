@@ -13,10 +13,16 @@ public sealed partial class PdfOcrService
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public async Task<PdfOcrResult> RecognizeAsync(SKBitmap bitmap, PdfTextPage page,
-        string language, CancellationToken ct = default)
+    public Task<PdfOcrResult> RecognizeAsync(SKBitmap bitmap, PdfTextPage page,
+        string language, CancellationToken ct = default) =>
+        RecognizeAsync(bitmap, page.Number, page.Width, page.Height, language, ct);
+
+    public async Task<PdfOcrResult> RecognizeAsync(SKBitmap bitmap, int pageNumber,
+        double pageWidth, double pageHeight, string language, CancellationToken ct = default)
     {
         if (language is not ("es" or "en" or "auto")) throw new ArgumentException("Idioma OCR no válido.");
+        if (pageNumber < 1) throw new ArgumentOutOfRangeException(nameof(pageNumber));
+        if (pageWidth <= 0 || pageHeight <= 0) throw new ArgumentOutOfRangeException(nameof(pageWidth));
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -27,19 +33,19 @@ public sealed partial class PdfOcrService
                 .Select(line =>
                 {
                     var rect = PdfOcrPageComposer.ToPdfBox(line.X, line.Y, line.Width, line.Height,
-                        bitmap.Width, bitmap.Height, page.Width, page.Height);
+                        bitmap.Width, bitmap.Height, pageWidth, pageHeight);
                     var words = line.Words.Where(word => !string.IsNullOrWhiteSpace(word.Text))
                         .Select(word =>
                         {
                             var box = PdfOcrPageComposer.ToPdfBox(word.X, word.Y, word.Width, word.Height,
-                                bitmap.Width, bitmap.Height, page.Width, page.Height);
+                                bitmap.Width, bitmap.Height, pageWidth, pageHeight);
                             return new PdfOcrWord(word.Text, box.Left, box.Bottom, box.Right, box.Top,
                                 word.Confidence);
                         }).ToArray();
                     return new PdfOcrLine(line.Text, rect.Left, rect.Bottom, rect.Right, rect.Top, words);
                 }).ToArray();
-            return new PdfOcrResult(page.Number, language, PdfOcrCache.CacheVersion,
-                PdfOcrPageComposer.OrderReadingLines(lines, page.Width),
+            return new PdfOcrResult(pageNumber, language, PdfOcrCache.CacheVersion,
+                PdfOcrPageComposer.OrderReadingLines(lines, pageWidth),
                 pixels.TextAngle);
         }
         finally { _gate.Release(); }

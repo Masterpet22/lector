@@ -20,10 +20,11 @@ public sealed class LibraryBackup
 
 public sealed class BackupGlobalPreferences
 {
-    public ReaderLayoutMode LayoutMode { get; set; }
+    public ReaderLayoutMode LayoutMode { get; set; } = ReaderLayoutMode.ContinuousVertical;
     public PageFitMode PageFitMode { get; set; }
     public bool RightToLeftManga { get; set; }
     public ReaderVisualFilter VisualFilter { get; set; }
+    public bool? PreserveImagesInFilter { get; set; }
     public bool? VolumeButtonNavigationEnabled { get; set; }
     public TextFontFamily? DefaultTextFontFamily { get; set; }
     public int? DefaultTextFontPercent { get; set; }

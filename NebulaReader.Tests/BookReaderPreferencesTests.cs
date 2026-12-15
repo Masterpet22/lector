@@ -120,4 +120,17 @@ public class BookReaderPreferencesTests
             try { File.Delete(secondPath); } catch (IOException) { }
         }
     }
+
+    [Fact]
+    public void DefaultReadingLayoutModeIsContinuousVertical()
+    {
+        Assert.Equal(ReaderLayoutMode.ContinuousVertical, new BookReaderPreferences().LayoutMode);
+        Assert.Equal(ReaderLayoutMode.ContinuousVertical, new BackupGlobalPreferences().LayoutMode);
+
+        var settingsPath = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "NebulaReader", "Services", "ReaderSettingsService.cs"));
+        var source = File.ReadAllText(settingsPath);
+        Assert.Contains("public const ReaderLayoutMode DefaultLayoutMode = ReaderLayoutMode.ContinuousVertical;", source);
+        Assert.Contains("return DefaultLayoutMode;", source);
+    }
 }

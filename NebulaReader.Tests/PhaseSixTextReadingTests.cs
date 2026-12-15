@@ -1,6 +1,7 @@
 using System.Text.Json;
 using NebulaReader.Models;
 using NebulaReader.Services;
+using SkiaSharp;
 using Xunit;
 
 namespace NebulaReader.Tests;
@@ -249,6 +250,143 @@ public class PhaseSixTextReadingTests
         Assert.Contains("¿Eliminar este marcador?", notesPanelSource);
     }
 
+    [Fact]
+    public void DarkPageColorMatrix_MatchesAdaptiveDarkThemeAndPreservesHue()
+    {
+        var matrix = ReadingTextStyle.BuildDarkPageColorMatrix();
+        Assert.Equal(20, matrix.Length);
+
+        SKColor ApplyFilter(SKColor input)
+        {
+            using var src = new SKBitmap(1, 1, SKColorType.Rgba8888, SKAlphaType.Premul);
+            src.SetPixel(0, 0, input);
+            using var dst = new SKBitmap(1, 1, SKColorType.Rgba8888, SKAlphaType.Premul);
+            using var canvas = new SKCanvas(dst);
+            using var paint = new SKPaint { ColorFilter = SKColorFilter.CreateColorMatrix(matrix) };
+            using var img = SKImage.FromBitmap(src);
+            canvas.DrawImage(img, 0, 0, SKSamplingOptions.Default, paint);
+            return dst.GetPixel(0, 0);
+        }
+
+        // White paper (#FFFFFF) -> exact adaptive dark canvas (#121018)
+        var mappedWhite = ApplyFilter(SKColors.White);
+        Assert.InRange(Math.Abs(mappedWhite.Red - ReadingTextStyle.DarkCanvasR), 0, 1);
+        Assert.InRange(Math.Abs(mappedWhite.Green - ReadingTextStyle.DarkCanvasG), 0, 1);
+        Assert.InRange(Math.Abs(mappedWhite.Blue - ReadingTextStyle.DarkCanvasB), 0, 1);
+
+        // Black ink (#000000) -> exact adaptive dark text (#EAE5F1)
+        var mappedBlack = ApplyFilter(SKColors.Black);
+        Assert.InRange(Math.Abs(mappedBlack.Red - ReadingTextStyle.DarkTextR), 0, 1);
+        Assert.InRange(Math.Abs(mappedBlack.Green - ReadingTextStyle.DarkTextG), 0, 1);
+        Assert.InRange(Math.Abs(mappedBlack.Blue - ReadingTextStyle.DarkTextB), 0, 1);
+
+        // Hues stay intact instead of flipping to complementary colors
+        var mappedRed = ApplyFilter(new SKColor(220, 40, 40));
+        Assert.True(mappedRed.Red > mappedRed.Green && mappedRed.Red > mappedRed.Blue,
+            $"Expected red-dominant output, got {mappedRed}");
+        var mappedBlue = ApplyFilter(new SKColor(30, 60, 210));
+        Assert.True(mappedBlue.Blue > mappedBlue.Red && mappedBlue.Blue > mappedBlue.Green,
+            $"Expected blue-dominant output, got {mappedBlue}");
+        var mappedGreen = ApplyFilter(new SKColor(30, 180, 40));
+        Assert.True(mappedGreen.Green > mappedGreen.Red && mappedGreen.Green > mappedGreen.Blue,
+            $"Expected green-dominant output, got {mappedGreen}");
+
+        // ReaderPage.Rendering.cs applies the shared dark matrix to original PDF pages and uses #121018 canvas
+        var rendering = File.ReadAllText(Path.Combine(RepoRoot, "NebulaReader", "Views", "ReaderPage.Rendering.cs"));
+        Assert.Contains("ReadingTextStyle.BuildDarkPageColorMatrix()", rendering);
+        Assert.Contains("ReaderVisualFilter.NightInvert => NightInvertPaint", rendering);
+        Assert.Contains("ReadingTextStyle.DarkCanvasR", rendering);
+    }
+
+    [Fact]
+    public async Task PreserveImagesInFilter_ExtractsPdfImageRegionsMapsCropAndPersistsInDbAndBackup()
+    {
+        // 1. Real PDF fixture image region extraction without decoding image bytes
+        using var pdfStream = typeof(PhaseSixTextReadingTests).Assembly
+            .GetManifestResourceStream("NebulaReader.Tests.Fixtures.mixed_and_scanned.pdf");
+        Assert.NotNull(pdfStream);
+        using (var extractor = PdfTextExtractor.Open(pdfStream!))
+        {
+            var foundAnyRegion = false;
+            for (var p = 1; p <= extractor.PageCount; p++)
+            {
+                var regions = extractor.ExtractNormalizedImageBounds(p);
+                foreach (var rect in regions)
+                {
+                    foundAnyRegion = true;
+                    Assert.InRange(rect.Left, 0f, 1f);
+                    Assert.InRange(rect.Top, 0f, 1f);
+                    Assert.InRange(rect.Right, rect.Left, 1f);
+                    Assert.InRange(rect.Bottom, rect.Top, 1f);
+                }
+            }
+            Assert.True(foundAnyRegion, "Expected at least one embedded image region in mixed_and_scanned.pdf");
+        }
+
+        // 2. Coordinate mapping without crop and with Smart Crop clipping
+        var norm = new SKRect(0.1f, 0.2f, 0.6f, 0.7f);
+        var fullDest = new SKRect(100f, 50f, 600f, 1050f);
+        Assert.True(PdfImageRegionCache.TryMapImageRegion(norm, 1000, 2000, null, fullDest, out var src, out var dst));
+        Assert.Equal(new SKRect(100f, 400f, 600f, 1400f), src);
+        Assert.Equal(new SKRect(150f, 250f, 400f, 750f), dst);
+
+        var crop = new SKRect(200f, 500f, 500f, 1200f);
+        Assert.True(PdfImageRegionCache.TryMapImageRegion(norm, 1000, 2000, crop, fullDest, out var croppedSrc, out var croppedDst));
+        Assert.Equal(new SKRect(200f, 500f, 500f, 1200f), croppedSrc);
+        Assert.Equal(new SKRect(200f, 300f, 350f, 650f), croppedDst);
+
+        // 3. SQLite + Backup persistence (global & per-book)
+        var dbPath = Path.Combine(Path.GetTempPath(), $"nebula_preserve_img_{Guid.NewGuid():N}.db3");
+        var importDbPath = Path.Combine(Path.GetTempPath(), $"nebula_preserve_img_imp_{Guid.NewGuid():N}.db3");
+        try
+        {
+            var db = new LibraryDatabase(dbPath);
+            var book = new BookItem { Id = "pdf-img", Title = "Illustrated PDF", FilePath = "illustrated.pdf", Format = BookFormat.Pdf, TotalPages = 5 };
+            await db.SaveBookAsync(book);
+            await db.SaveReaderPreferencesAsync(new BookReaderPreferences
+            {
+                BookId = book.Id,
+                VisualFilter = ReaderVisualFilter.NightInvert,
+                PreserveImagesInFilter = true
+            });
+
+            var loaded = await db.GetReaderPreferencesAsync(book.Id);
+            Assert.NotNull(loaded);
+            Assert.True(loaded!.PreserveImagesInFilter);
+
+            var sourceSettings = new InMemorySettings
+            {
+                VisualFilter = ReaderVisualFilter.NightInvert,
+                PreserveImagesInFilter = true
+            };
+            using var backupStream = new MemoryStream();
+            await new LibraryBackupService(db, sourceSettings).ExportAsync(backupStream);
+            backupStream.Position = 0;
+
+            var targetDb = new LibraryDatabase(importDbPath);
+            var targetSettings = new InMemorySettings();
+            await new LibraryBackupService(targetDb, targetSettings).ImportAsync(backupStream);
+
+            Assert.True(targetSettings.PreserveImagesInFilter);
+            var restoredPrefs = await targetDb.GetReaderPreferencesAsync(book.Id);
+            Assert.NotNull(restoredPrefs);
+            Assert.True(restoredPrefs!.PreserveImagesInFilter);
+        }
+        finally
+        {
+            TryDelete(dbPath);
+            TryDelete(importDbPath);
+        }
+
+        // 4. UI & rendering wiring
+        var settingsXaml = File.ReadAllText(Path.Combine(RepoRoot, "NebulaReader", "Views", "SettingsPage.xaml"));
+        var readerXaml = File.ReadAllText(Path.Combine(RepoRoot, "NebulaReader", "Views", "ReaderPage.xaml"));
+        var renderingSrc = File.ReadAllText(Path.Combine(RepoRoot, "NebulaReader", "Views", "ReaderPage.Rendering.cs"));
+        Assert.Contains("PreserveImagesInFilter", settingsXaml);
+        Assert.Contains("TogglePreserveImagesInFilterCommand", readerXaml);
+        Assert.Contains("DrawPreservedPdfImages", renderingSrc);
+    }
+
     private static void TryDelete(string path)
     {
         try { if (File.Exists(path)) File.Delete(path); } catch { }
@@ -261,6 +399,7 @@ public class PhaseSixTextReadingTests
         public event EventHandler? SettingsChanged { add { } remove { } }
         public bool NightReadingModeEnabled { get; set; }
         public ReaderVisualFilter VisualFilter { get; set; } = ReaderVisualFilter.None;
+        public bool PreserveImagesInFilter { get; set; }
         public bool RightToLeftMangaMode { get; set; }
         public bool ContinuousVerticalScroll { get; set; }
         public bool DoublePageSpreadEnabled { get; set; }

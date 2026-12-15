@@ -414,6 +414,47 @@ public static class PdfDrawingEngine
         strokeCount = parsed.Count;
         return true;
     }
+
+    /// <summary>
+    /// Mantiene la barra flotante de herramientas de dibujo dentro del área visible segura del visor
+    /// al arrastrarla, expandirla/compactarla o redimensionar la ventana.
+    /// </summary>
+    public static (double TranslationX, double TranslationY) ClampToolbarTranslation(
+        double desiredTranslationX,
+        double desiredTranslationY,
+        double viewportWidth,
+        double viewportHeight,
+        double toolbarWidth,
+        double toolbarHeight,
+        double baseLeft,
+        double baseTop,
+        double safeLeft = 0,
+        double safeTop = 0,
+        double safeRight = 0,
+        double safeBottom = 0,
+        double edgePadding = 8)
+    {
+        if (!double.IsFinite(desiredTranslationX)) desiredTranslationX = 0;
+        if (!double.IsFinite(desiredTranslationY)) desiredTranslationY = 0;
+        if (viewportWidth <= 0 || viewportHeight <= 0 || toolbarWidth <= 0 || toolbarHeight <= 0)
+        {
+            return (desiredTranslationX, desiredTranslationY);
+        }
+
+        var minX = safeLeft + edgePadding - baseLeft;
+        var maxX = (viewportWidth - safeRight - edgePadding) - (baseLeft + toolbarWidth);
+        var clampedX = minX <= maxX
+            ? Math.Clamp(desiredTranslationX, minX, maxX)
+            : (minX + maxX) * 0.5;
+
+        var minY = safeTop + edgePadding - baseTop;
+        var maxY = (viewportHeight - safeBottom - edgePadding) - (baseTop + toolbarHeight);
+        var clampedY = minY <= maxY
+            ? Math.Clamp(desiredTranslationY, minY, maxY)
+            : (minY + maxY) * 0.5;
+
+        return (clampedX, clampedY);
+    }
 }
 
 /// <summary>Bounded per-page Undo/Redo stack for PDF drawing operations.</summary>

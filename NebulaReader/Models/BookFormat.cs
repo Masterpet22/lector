@@ -14,6 +14,17 @@ public enum BookFormat
     Cbt = 6
 }
 
+public static class BookFormatExtensions
+{
+    /// <summary>Formatos paginados visuales abiertos en ReaderPage (PDF, CBZ, CBR, CB7 y CBT).</summary>
+    public static bool IsVisualReaderFormat(this BookFormat format) =>
+        format is BookFormat.Pdf or BookFormat.Cbz or BookFormat.Cbr or BookFormat.Cb7 or BookFormat.Cbt;
+
+    /// <summary>Todos los formatos de documentos soportados por la biblioteca.</summary>
+    public static bool IsSupportedBookFormat(this BookFormat format) =>
+        format == BookFormat.Epub || format.IsVisualReaderFormat();
+}
+
 /// <summary>
 /// Estado de lectura de un libro o cómic en la biblioteca.
 /// </summary>

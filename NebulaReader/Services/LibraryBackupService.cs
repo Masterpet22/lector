@@ -53,10 +53,11 @@ public sealed class LibraryBackupService : ILibraryBackupService
         {
             GlobalPreferences = _settings == null && _onlineTagSettings == null ? null : new BackupGlobalPreferences
             {
-                LayoutMode = _settings?.LayoutMode ?? ReaderLayoutMode.DoublePage,
+                LayoutMode = _settings?.LayoutMode ?? ReaderLayoutMode.ContinuousVertical,
                 PageFitMode = _settings?.PageFitMode ?? PageFitMode.FitPage,
                 RightToLeftManga = _settings?.RightToLeftMangaMode ?? false,
                 VisualFilter = _settings?.VisualFilter ?? ReaderVisualFilter.None,
+                PreserveImagesInFilter = _settings?.PreserveImagesInFilter,
                 VolumeButtonNavigationEnabled = _settings?.VolumeButtonNavigationEnabled,
                 DefaultTextFontFamily = _settings?.DefaultTextFontFamily,
                 DefaultTextFontPercent = _settings?.DefaultTextFontPercent,
@@ -86,7 +87,7 @@ public sealed class LibraryBackupService : ILibraryBackupService
                     ? epubMarks : [],
                 FragmentComments = commentsByBook.TryGetValue(book.Id, out var comments) ? comments : [],
                 TextHighlights = highlightsByBook.TryGetValue(book.Id, out var highlights) ? highlights : [],
-                PdfDrawings = book.Format == BookFormat.Pdf && drawingsByBook.TryGetValue(book.Id, out var drawings)
+                PdfDrawings = book.Format.IsVisualReaderFormat() && drawingsByBook.TryGetValue(book.Id, out var drawings)
                     ? drawings : [],
                 Status = book.Status,
                 AddedAtUtc = book.AddedAtUtc,
@@ -141,6 +142,10 @@ public sealed class LibraryBackupService : ILibraryBackupService
             _settings.PageFitMode = preferences.PageFitMode;
             _settings.RightToLeftMangaMode = preferences.RightToLeftManga;
             _settings.VisualFilter = preferences.VisualFilter;
+            if (preferences.PreserveImagesInFilter is { } preserveImages)
+            {
+                _settings.PreserveImagesInFilter = preserveImages;
+            }
             if (preferences.VolumeButtonNavigationEnabled is { } volumeNavigation)
             {
                 _settings.VolumeButtonNavigationEnabled = volumeNavigation;
@@ -209,7 +214,7 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 if (note == null || string.IsNullOrWhiteSpace(note.Id) || note.Id.Length > 128 ||
                     !noteIds.Add(note.Id) || !allNoteIds.Add(note.Id) ||
                     note.BookId != book.Id || note.Format != book.Format ||
-                    note.Format is not (BookFormat.Epub or BookFormat.Pdf) ||
+                    !note.Format.IsSupportedBookFormat() ||
                     string.IsNullOrWhiteSpace(note.Quote) || note.Quote.Length > 20000 ||
                     string.IsNullOrWhiteSpace(note.AnchorText) || note.AnchorText.Length > 20000 ||
                     note.Prefix == null || note.Suffix == null ||
@@ -218,7 +223,7 @@ public sealed class LibraryBackupService : ILibraryBackupService
                     note.TextOffset < 0 ||
                     (note.Format == BookFormat.Epub && (string.IsNullOrWhiteSpace(note.SpinePath) ||
                         note.SpinePath.Length > 1024)) ||
-                    (note.Format == BookFormat.Pdf && (note.PageNumber < 1 ||
+                    (note.Format.IsVisualReaderFormat() && (note.PageNumber < 1 ||
                         (book.TotalPages > 0 && note.PageNumber > book.TotalPages) ||
                         !double.IsFinite(note.PdfLeft) || !double.IsFinite(note.PdfBottom) ||
                         !double.IsFinite(note.PdfRight) || !double.IsFinite(note.PdfTop) ||
@@ -230,7 +235,7 @@ public sealed class LibraryBackupService : ILibraryBackupService
                 if (hl == null || string.IsNullOrWhiteSpace(hl.Id) || hl.Id.Length > 128 ||
                     !highlightIds.Add(hl.Id) || !allHighlightIds.Add(hl.Id) ||
                     hl.BookId != book.Id || hl.Format != book.Format ||
-                    hl.Format is not (BookFormat.Epub or BookFormat.Pdf) ||
+                    !hl.Format.IsSupportedBookFormat() ||
                     string.IsNullOrWhiteSpace(hl.Quote) || hl.Quote.Length > 20000 ||
                     string.IsNullOrWhiteSpace(hl.AnchorText) || hl.AnchorText.Length > 20000 ||
                     hl.Prefix == null || hl.Suffix == null ||
@@ -239,7 +244,7 @@ public sealed class LibraryBackupService : ILibraryBackupService
                     hl.TextOffset < 0 ||
                     (hl.Format == BookFormat.Epub && (string.IsNullOrWhiteSpace(hl.SpinePath) ||
                         hl.SpinePath.Length > 1024)) ||
-                    (hl.Format == BookFormat.Pdf && (hl.PageNumber < 1 ||
+                    (hl.Format.IsVisualReaderFormat() && (hl.PageNumber < 1 ||
                         (book.TotalPages > 0 && hl.PageNumber > book.TotalPages) ||
                         !double.IsFinite(hl.PdfLeft) || !double.IsFinite(hl.PdfBottom) ||
                         !double.IsFinite(hl.PdfRight) || !double.IsFinite(hl.PdfTop) ||
@@ -249,7 +254,7 @@ public sealed class LibraryBackupService : ILibraryBackupService
 
             var drawingPages = new HashSet<int>();
             foreach (var drawing in book.PdfDrawings)
-                if (drawing == null || book.Format != BookFormat.Pdf ||
+                if (drawing == null || !book.Format.IsVisualReaderFormat() ||
                     drawing.BookId != book.Id || drawing.PageNumber < 1 ||
                     (book.TotalPages > 0 && drawing.PageNumber > book.TotalPages) ||
                     !drawingPages.Add(drawing.PageNumber) ||

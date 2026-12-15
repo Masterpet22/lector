@@ -75,18 +75,79 @@ public static class PdfAdaptiveHtmlBuilder
 
     public static string Build(PdfTextPage page, BookReaderPreferences preferences)
     {
-        var output = new StringBuilder("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=5'>");
+        var output = new StringBuilder();
+        AppendDocumentHead(output, preferences);
+        output.Append(page.HasText ? "</style></head><body>" : "</style></head><body class='image-only'>");
+        AppendPageBodyContent(output, page);
+        output.Append("</body></html>");
+        return output.ToString();
+    }
+
+    /// <summary>
+    /// Construye el documento HTML inicial para lectura continua vertical (múltiples páginas en flujo continuo).
+    /// </summary>
+    public static string BuildContinuousDocument(IReadOnlyList<PdfTextPage> pages, BookReaderPreferences preferences)
+    {
+        ArgumentNullException.ThrowIfNull(pages);
+        var output = new StringBuilder();
+        AppendDocumentHead(output, preferences);
+        output.Append("</style></head><body class='continuous'><div id='nebula-stream'>");
+        foreach (var page in pages)
+        {
+            AppendPageSection(output, page);
+        }
+        output.Append("</div></body></html>");
+        return output.ToString();
+    }
+
+    /// <summary>
+    /// Construye el fragmento HTML (separador + sección con data-page) de una página para inserción dinámica en el flujo continuo.
+    /// </summary>
+    public static string BuildContinuousPageFragment(PdfTextPage page)
+    {
+        var output = new StringBuilder();
+        AppendPageSection(output, page);
+        return output.ToString();
+    }
+
+    private static void AppendDocumentHead(StringBuilder output, BookReaderPreferences preferences)
+    {
+        output.Append("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=5'>");
         output.Append("<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'\">");
         output.Append("<style>html{background:#fff;}body{max-width:50rem;margin:auto;padding:1.2rem 1.4rem 4rem;line-height:1.65;overflow-wrap:break-word;}p{margin:0 0 1em;white-space:pre-line;}img{max-width:100%;height:auto;display:block;margin:1em auto;}");
         output.Append("img.pdf-inline-img{display:inline-block;width:auto;max-width:100%;margin:0 .16em;vertical-align:-0.08em;}");
         output.Append(".pdf-image-row{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:.6em;margin:1em 0;}.pdf-image-row img{margin:0;}");
         output.Append("body.image-only{max-width:none;padding:.5rem .5rem 4rem;}body.image-only img{width:100%;margin:0 auto 1rem;}");
+        output.Append(".nebula-pdf-page[data-image-only='true'] img{width:100%;margin:0 auto 1rem;}");
+        output.Append(".nebula-page-divider{display:flex;align-items:center;gap:.75rem;margin:1.8rem 0 1.2rem;opacity:.55;font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;-webkit-user-select:none !important;user-select:none !important;}");
+        output.Append(".nebula-page-divider::before,.nebula-page-divider::after{content:'';flex:1;height:1px;background:currentColor;opacity:.28;}");
         output.Append("</style><style id='nebula-font-face'>");
         output.Append(ReadingTextStyle.BuildFontFaceCss(preferences));
         output.Append("</style><style id='nebula-reader-style'>");
         output.Append(ReadingTextStyle.BuildThemeAndTypeCss(preferences));
-        output.Append(page.HasText ? "</style></head><body>" : "</style></head><body class='image-only'>");
+    }
 
+    private static void AppendPageSection(StringBuilder output, PdfTextPage page)
+    {
+        if (page.Number > 1)
+        {
+            output.Append("<div class='nebula-page-divider' data-divider-page='")
+                .Append(page.Number)
+                .Append("'>Página ")
+                .Append(page.Number)
+                .Append("</div>");
+        }
+        output.Append("<section class='nebula-pdf-page' data-page='")
+            .Append(page.Number)
+            .Append("' data-image-only='")
+            .Append(page.HasText ? "false" : "true")
+            .Append("'>");
+        AppendPageBodyContent(output, page);
+        output.Append("</section>");
+    }
+
+    private static void AppendPageBodyContent(StringBuilder output, PdfTextPage page)
+    {
         var columns = BuildColumns(page.Text);
         var blockLines = page.Text.Select(GetLines).ToArray();
         var inlineByBlock = new Dictionary<int, List<InlinePlacement>>();
@@ -127,8 +188,6 @@ public static class PdfAdaptiveHtmlBuilder
             if (slotImages.Length == 0) continue;
             AppendBlockImages(output, slotImages, page);
         }
-        output.Append("</body></html>");
-        return output.ToString();
     }
 
     internal static int FindInsertionIndex(IReadOnlyList<PdfTextElement> blocks, PdfImageElement image) =>

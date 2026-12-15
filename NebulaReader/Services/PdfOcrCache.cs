@@ -13,6 +13,23 @@ public sealed class PdfOcrCache
 
     public PdfOcrCache(string directory) => _directory = directory;
 
+    public bool HasAnyEntries()
+    {
+        try
+        {
+            return Directory.Exists(_directory) &&
+                Directory.EnumerateFiles(_directory, "pdf-ocr-*.json").Any();
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     public static async Task<string> FingerprintAsync(Stream pdf, CancellationToken ct = default)
     {
         var hash = await SHA256.HashDataAsync(pdf, ct).ConfigureAwait(false);

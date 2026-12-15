@@ -230,6 +230,68 @@ public sealed class PdfTextExtractor : IDisposable
         return ExtractLinksFromPage(page, pageNumber, words: null, textMap: textMap);
     }
 
+    /// <summary>
+    /// Devuelve los rectángulos normalizados [0..1] (origen arriba-izquierda) de las imágenes incrustadas
+    /// en la página PDF sin decodificar sus bytes. Omite máscaras tipográficas y elementos diminutos.
+    /// </summary>
+    public IReadOnlyList<SKRect> ExtractNormalizedImageBounds(int pageNumber)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (pageNumber < 1 || pageNumber > PageCount) throw new ArgumentOutOfRangeException(nameof(pageNumber));
+        var page = _document.GetPage(pageNumber);
+        if (page.Width <= 0 || page.Height <= 0) return Array.Empty<SKRect>();
+
+        var regions = new List<SKRect>();
+        try
+        {
+            foreach (var image in page.GetImages())
+            {
+                if (regions.Count >= MaxImagesPerPage) break;
+                if (image.IsImageMask || image.WidthInSamples < 8 || image.HeightInSamples < 8)
+                {
+                    continue;
+                }
+
+                var bounds = image.BoundingBox;
+                var left = Math.Clamp((float)(Math.Min(bounds.Left, bounds.Right) / page.Width), 0f, 1f);
+                var right = Math.Clamp((float)(Math.Max(bounds.Left, bounds.Right) / page.Width), 0f, 1f);
+                var top = Math.Clamp((float)((page.Height - Math.Max(bounds.Bottom, bounds.Top)) / page.Height), 0f, 1f);
+                var bottom = Math.Clamp((float)((page.Height - Math.Min(bounds.Bottom, bounds.Top)) / page.Height), 0f, 1f);
+
+                if (right - left < 0.015f || bottom - top < 0.015f)
+                {
+                    continue;
+                }
+
+                var rect = new SKRect(left, top, right, bottom);
+                var duplicate = false;
+                for (var i = 0; i < regions.Count; i++)
+                {
+                    var existing = regions[i];
+                    if (Math.Abs(existing.Left - rect.Left) < 0.005f &&
+                        Math.Abs(existing.Top - rect.Top) < 0.005f &&
+                        Math.Abs(existing.Right - rect.Right) < 0.005f &&
+                        Math.Abs(existing.Bottom - rect.Bottom) < 0.005f)
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                }
+
+                if (!duplicate)
+                {
+                    regions.Add(rect);
+                }
+            }
+        }
+        catch
+        {
+            // Una página con XObjects malformados sigue renderizándose normalmente.
+        }
+
+        return regions;
+    }
+
     private IReadOnlyList<PdfDocumentLink> ExtractLinksFromPage(
         UglyToad.PdfPig.Content.Page page,
         int pageNumber,

@@ -314,7 +314,7 @@
                                         <Label Text="{Binding SelectionMark}" TextColor="{StaticResource White}" FontSize="14"
                                                FontAttributes="Bold" HorizontalTextAlignment="Center" VerticalTextAlignment="Center" />
                                     </Border>
-                                    <Button BackgroundColor="Transparent" BorderWidth="0" Padding="0"
+                                    <Button Style="{StaticResource OverlayHitButton}" CornerRadius="22"
                                             WidthRequest="44" HeightRequest="44" MinimumWidthRequest="44" MinimumHeightRequest="44"
                                             SemanticProperties.Description="Seleccionar o deseleccionar documento"
                                             Clicked="OnSelectionIndicatorClicked" />
@@ -377,7 +377,7 @@
                                         <Label Text="{Binding SelectionMark}" TextColor="{StaticResource White}" FontSize="14"
                                                FontAttributes="Bold" HorizontalTextAlignment="Center" VerticalTextAlignment="Center" />
                                     </Border>
-                                    <Button BackgroundColor="Transparent" BorderWidth="0" Padding="0"
+                                    <Button Style="{StaticResource OverlayHitButton}" CornerRadius="22"
                                             WidthRequest="44" HeightRequest="44" MinimumWidthRequest="44" MinimumHeightRequest="44"
                                             SemanticProperties.Description="Seleccionar o deseleccionar documento"
                                             Clicked="OnSelectionIndicatorClicked" />
@@ -500,7 +500,7 @@
                                             <Label Text="{Binding SelectionMark}" TextColor="{StaticResource White}" FontSize="15"
                                                    FontAttributes="Bold" HorizontalTextAlignment="Center" VerticalTextAlignment="Center" />
                                         </Border>
-                                        <Button BackgroundColor="Transparent" BorderWidth="0" Padding="0"
+                                        <Button Style="{StaticResource OverlayHitButton}" CornerRadius="22"
                                                 WidthRequest="44" HeightRequest="44" MinimumWidthRequest="44" MinimumHeightRequest="44"
                                                 SemanticProperties.Description="Seleccionar o deseleccionar documento"
                                                 Clicked="OnSelectionIndicatorClicked" />
@@ -707,12 +707,13 @@
                             <Grid ColumnDefinitions="*,22" ColumnSpacing="6">
                                 <Label x:Name="LibraryViewLabel" Text="Cuadrícula"
                                        TextColor="{StaticResource TextPrimary}"
-                                       LineBreakMode="TailTruncation" VerticalTextAlignment="Center" />
+                                       LineBreakMode="TailTruncation" VerticalTextAlignment="Center"
+                                       InputTransparent="True" />
                                 <Image Grid.Column="1" Source="nebula_chevron_down.png"
                                        WidthRequest="16" HeightRequest="16" Aspect="AspectFit"
                                        VerticalOptions="Center" InputTransparent="True" />
-                                <Button Grid.ColumnSpan="2" BackgroundColor="Transparent" BorderWidth="0"
-                                        Padding="0" MinimumHeightRequest="44"
+                                <Button Grid.ColumnSpan="2" Style="{StaticResource OverlayHitButton}"
+                                        Margin="-12,-3" MinimumHeightRequest="44"
                                         SemanticProperties.Description="Modo de vista de la biblioteca"
                                         Clicked="OnLibraryViewClicked" />
                             </Grid>

@@ -96,6 +96,7 @@
     <Compile Include="..\NebulaReader\Services\PlayIntegrityUiPresentation.cs" Link="Core\PlayIntegrityUiPresentation.cs" />
     <Compile Include="..\NebulaReader\Services\SafeAreaLayoutMath.cs" Link="Core\SafeAreaLayoutMath.cs" />
     <Compile Include="..\NebulaReader\Services\PdfTextExtractor.cs" Link="Core\PdfTextExtractor.cs" />
+    <Compile Include="..\NebulaReader\Services\PdfImageRegionCache.cs" Link="Core\PdfImageRegionCache.cs" />
     <Compile Include="..\NebulaReader\Services\DocumentLinkHelper.cs" Link="Core\DocumentLinkHelper.cs" />
     <Compile Include="..\NebulaReader\Services\PdfPageTextMap.cs" Link="Core\PdfPageTextMap.cs" />
     <Compile Include="..\NebulaReader\Services\PdfSelectionGeometry.cs" Link="Core\PdfSelectionGeometry.cs" />
